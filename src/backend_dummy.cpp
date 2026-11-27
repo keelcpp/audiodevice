@@ -181,7 +181,7 @@ static Error dummy_start_stream(void* raw_stream) {
         auto thread_res = Thread::spawn(
             [s]() {
                 const u64 period_ns =
-                    (as<u64>(s->hw_frames) * 1000000000ULL) / max(as<u64>(s->rt->sample_rate), 1ULL);
+                    (as<u64>(s->hw_frames) * u64{1000000000}) / max(as<u64>(s->rt->sample_rate), u64{1});
                 u64 next_ns = monotonic_ns();
                 while (!s->stop_flag.load(MemoryOrder::Acquire)) {
                     const u64 now = monotonic_ns();

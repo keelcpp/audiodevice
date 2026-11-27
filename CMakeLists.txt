@@ -6,6 +6,11 @@ option(KEEL_AUDIODEVICE_BUILD_TESTS "Build keel_audiodevice unit tests and heade
 option(KEEL_AUDIODEVICE_ENABLE_ASIO "Enable optional Steinberg ASIO backend on Windows (requires external ASIO SDK)" OFF)
 set(KEEL_AUDIODEVICE_ASIO_SDK_DIR "" CACHE PATH "Path to external Steinberg ASIO SDK root directory")
 
+if(EMSCRIPTEN)
+    # Emscripten Wasm AudioWorklet requires shared memory (`atomics` + `bulk-memory`) across all translation units.
+    add_compile_options(-pthread)
+endif()
+
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
 endif()
@@ -95,7 +100,13 @@ endif()
 if(WIN32)
     target_link_libraries(keel_audiodevice PRIVATE ole32 uuid advapi32)
 elseif(EMSCRIPTEN)
-    target_link_options(keel_audiodevice PUBLIC "SHELL:-sAUDIO_WORKLET=1" "SHELL:-sWASM_WORKERS=1")
+    target_compile_options(keel_audiodevice PUBLIC -pthread)
+    target_link_options(keel_audiodevice PUBLIC
+        -pthread
+        "SHELL:-sAUDIO_WORKLET=1"
+        "SHELL:-sWASM_WORKERS=1"
+        "SHELL:-sPTHREAD_POOL_SIZE=4"
+    )
 elseif(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
     target_link_libraries(keel_audiodevice PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -173,6 +184,9 @@ if(KEEL_AUDIODEVICE_BUILD_TESTS)
             BAN_RAW_FLOATS ALL
             WARNINGS OFF
         )
+    endif()
+    if(EMSCRIPTEN)
+        target_link_options(test_audiodevice PRIVATE "SHELL:-sINITIAL_MEMORY=33554432" "SHELL:-sSTACK_SIZE=262144")
     endif()
     add_test(NAME test_audiodevice COMMAND test_audiodevice)
 endif()

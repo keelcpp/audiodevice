@@ -236,15 +236,19 @@ static void test_dummy_multichannel_and_alignment() {
     AudioStream stream = move(stream_res.value());
     CHECK(stream.start().is_ok());
 
-    f32 in_raw[32][256]{};
-    f32 out_raw[32][256]{};
+    Array<f32> in_storage;
+    Array<f32> out_storage;
+    in_storage.resize(32u * 256u);
+    out_storage.resize(32u * 256u);
     const f32* in_ptrs[32]{};
     f32* out_ptrs[32]{};
     for (u32 c = 0; c < 32; ++c) {
-        in_ptrs[c] = in_raw[c];
-        out_ptrs[c] = out_raw[c];
+        f32* in_row = in_storage.data() + as<usize>(c) * 256u;
+        f32* out_row = out_storage.data() + as<usize>(c) * 256u;
+        in_ptrs[c] = in_row;
+        out_ptrs[c] = out_row;
         for (u32 i = 0; i < 256; ++i) {
-            in_raw[c][i] = as<f32>(i) * 0.001f;
+            in_row[i] = as<f32>(i) * 0.001f;
         }
     }
 
@@ -254,9 +258,11 @@ static void test_dummy_multichannel_and_alignment() {
     CHECK(denormal_flushed);
 
     for (u32 c = 0; c < 32; ++c) {
+        const f32* in_row = in_storage.data() + as<usize>(c) * 256u;
+        const f32* out_row = out_storage.data() + as<usize>(c) * 256u;
         for (u32 i = 0; i < 256; ++i) {
-            const f32 expected = in_raw[c][i] * as<f32>(c + 1u);
-            CHECK(keel::abs(out_raw[c][i] - expected) < 1e-5f);
+            const f32 expected = in_row[i] * as<f32>(c + 1u);
+            CHECK(keel::abs(out_row[i] - expected) < 1e-5f);
         }
     }
 

@@ -67,6 +67,8 @@ struct AlsaApi {
     int (*device_name_hint)(int, const char*, void***) = nullptr;                               // keel-lint: ignore
     int (*device_name_free_hint)(void**) = nullptr;                                             // keel-lint: ignore
     char* (*device_name_get_hint)(const void*, const char*) = nullptr;
+    using ErrorHandlerFn = void (*)(const char*, int, const char*, int, const char*, ...);      // keel-lint: ignore
+    int (*lib_error_set_handler)(ErrorHandlerFn) = nullptr;                                     // keel-lint: ignore
 
     bool load() noexcept {
         auto r = DynLib::open("libasound.so.2");
@@ -110,6 +112,7 @@ struct AlsaApi {
         device_name_hint = lib.symbol<decltype(device_name_hint)>("snd_device_name_hint");
         device_name_free_hint = lib.symbol<decltype(device_name_free_hint)>("snd_device_name_free_hint");
         device_name_get_hint = lib.symbol<decltype(device_name_get_hint)>("snd_device_name_get_hint");
+        lib_error_set_handler = lib.symbol<decltype(lib_error_set_handler)>("snd_lib_error_set_handler");
 
         return pcm_open && pcm_close && pcm_prepare && pcm_drop && pcm_writei && pcm_readi && hw_params_sizeof &&
                hw_params_any && hw_params_set_access && hw_params_set_format && hw_params_set_channels &&
@@ -237,9 +240,14 @@ static void alsa_destroy_context(void* raw_ctx, Allocator* alloc) {
     alloc->free_bytes(ctx, sizeof(AlsaContext), alignof(AlsaContext));
 }
 
+static void alsa_silent_error_handler(const char*, int, const char*, int, const char*, ...) noexcept {} // keel-lint: ignore
+
 static Result<Array<DeviceInfo>> alsa_enumerate_devices(void* raw_ctx, Allocator* alloc) {
     AlsaContext* ctx = static_cast<AlsaContext*>(raw_ctx);
     Array<DeviceInfo> out(alloc);
+    if (ctx->api.lib_error_set_handler) {
+        (void)ctx->api.lib_error_set_handler(&alsa_silent_error_handler);
+    }
 
     if (ctx->api.device_name_hint && ctx->api.device_name_get_hint && ctx->api.device_name_free_hint) {
         void** hints = nullptr;

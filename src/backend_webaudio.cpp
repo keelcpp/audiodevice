@@ -14,6 +14,10 @@ namespace {
 static constexpr u32 kWebAudioQuantumFrames = 128;
 static Atomic<u64> g_webaudio_proc_counter{1};
 
+EM_JS(int, keel_wa_is_supported, (), { // keel-lint: ignore
+    return (typeof window !== 'undefined' && (typeof window.AudioContext !== 'undefined' || typeof window.webkitAudioContext !== 'undefined')) ? 1 : 0;
+});
+
 EM_JS(int, keel_wa_probe_max_channels, (), { // keel-lint: ignore
     try {
         var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -225,6 +229,9 @@ static void webaudio_thread_initialized(EMSCRIPTEN_WEBAUDIO_T audio_ctx, EM_BOOL
 }
 
 static Result<void*> webaudio_create_context(Allocator* alloc) {
+    if (keel_wa_is_supported() == 0) {
+        return Error(ErrorCode::NotSupported);
+    }
     void* mem = alloc->try_alloc_bytes(sizeof(WebAudioContext), alignof(WebAudioContext));
     if (!mem) return Error(ErrorCode::Overflow);
     WebAudioContext* ctx = new (mem) WebAudioContext{};
