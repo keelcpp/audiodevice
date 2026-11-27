@@ -115,8 +115,6 @@ static void test_ring_buffer_spsc() {
 
     auto producer = Thread::spawn([&]() {
         f32 buf[kCh][kChunk]{};
-        const f32* ptrs[kCh]{};
-        for (u32 c = 0; c < kCh; ++c) ptrs[c] = buf[c];
 
         u32 sent = 0;
         while (sent < kTotalFrames) {
