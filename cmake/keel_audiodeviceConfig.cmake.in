@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(keel)
+
+include("${CMAKE_CURRENT_LIST_DIR}/keel_audiodeviceTargets.cmake")
+if(NOT TARGET keel::audiodevice AND TARGET keel::keel_audiodevice)
+    add_library(keel::audiodevice ALIAS keel::keel_audiodevice)
+endif()
+check_required_components(keel_audiodevice)
