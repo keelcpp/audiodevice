@@ -67,6 +67,8 @@ static inline i64 clamp_i64_from_f64(f64 v, f64 lo, f64 hi) noexcept {
 
 static inline f64 read_sample_as_f64(const u8* ptr, SampleFormat fmt) noexcept {
     switch (fmt) {
+    case SampleFormat::U8:
+        return (as<f64>(ptr[0]) - 128.0) * (1.0 / 128.0);
     case SampleFormat::I8: {
         const i8 v = static_cast<i8>(ptr[0]);
         return as<f64>(v) * (1.0 / 128.0);
@@ -106,6 +108,11 @@ static inline f64 read_sample_as_f64(const u8* ptr, SampleFormat fmt) noexcept {
 
 static inline void write_sample_from_f64(u8* ptr, SampleFormat fmt, f64 sample) noexcept {
     switch (fmt) {
+    case SampleFormat::U8: {
+        const i32 q = clamp_i32_from_f64(sample * 128.0 + 128.0, 0.0, 255.0);
+        ptr[0] = static_cast<u8>(q);
+        return;
+    }
     case SampleFormat::I8: {
         const i32 q = clamp_i32_from_f64(sample * 128.0, -128.0, 127.0);
         ptr[0] = static_cast<u8>(static_cast<i8>(q));
@@ -379,13 +386,13 @@ CallbackResult StreamRuntime::invoke_user_block_t(const SampleT* const* in_sampl
 
     if (input_channels > 0) {
         if (in_direct) {
-            ctx.input_planes = reinterpret_cast<const void* const*>(in_samples);
+            ctx.m_input_planes = reinterpret_cast<const void* const*>(in_samples);
         } else {
             convert_planar_to_user_buf(in_samples, input_channels, frames, user_in);
             if (layout == ChannelLayout::Planar) {
-                ctx.input_planes = user_in.const_planes;
+                ctx.m_input_planes = user_in.const_planes;
             } else {
-                ctx.input_interleaved = user_in.raw;
+                ctx.m_input_interleaved = user_in.raw;
             }
         }
     }
@@ -395,18 +402,18 @@ CallbackResult StreamRuntime::invoke_user_block_t(const SampleT* const* in_sampl
             for (u32 c = 0; c < output_channels; ++c) {
                 mem_zero(out_samples[c], as<usize>(frames) * sizeof(SampleT));
             }
-            ctx.output_planes = reinterpret_cast<void* const*>(out_samples);
+            ctx.m_output_planes = reinterpret_cast<void* const*>(out_samples);
         } else {
             if (layout == ChannelLayout::Planar) {
                 const usize plane_bytes = as<usize>(frames) * sample_format_bytes(format);
                 for (u32 c = 0; c < output_channels; ++c) {
                     mem_zero(user_out.planes[c], plane_bytes);
                 }
-                ctx.output_planes = user_out.planes;
+                ctx.m_output_planes = user_out.planes;
             } else {
                 const usize total_bytes = as<usize>(frames) * as<usize>(output_channels) * sample_format_bytes(format);
                 mem_zero(user_out.raw, total_bytes);
-                ctx.output_interleaved = user_out.raw;
+                ctx.m_output_interleaved = user_out.raw;
             }
         }
     }
@@ -649,12 +656,14 @@ DeviceInfo DeviceInfo::clone(Allocator* alloc) const {
 // Sample Format Conversion Utilities (f64 intermediate for full 32/53-bit fidelity)
 // ============================================================================
 
-void convert_from_f32_planar(const f32* const* src_planes,
-                             u32 channels,
-                             u32 frames,
-                             void* dst,
-                             SampleFormat dst_format,
-                             ChannelLayout dst_layout) noexcept {
+namespace detail {
+
+void convert_from_f32_planar_raw(const f32* const* src_planes,
+                                 u32 channels,
+                                 u32 frames,
+                                 void* dst,
+                                 SampleFormat dst_format,
+                                 ChannelLayout dst_layout) noexcept {
     if (!dst || channels == 0 || frames == 0) return;
     const usize elem_bytes = sample_format_bytes(dst_format);
     if (dst_layout == ChannelLayout::Planar) {
@@ -679,7 +688,7 @@ void convert_from_f32_planar(const f32* const* src_planes,
                 continue;
             }
             for (u32 f = 0; f < frames; ++f) {
-                detail::write_sample_from_f64(out_p + as<usize>(f) * elem_bytes, dst_format, as<f64>(in_p[f]));
+                write_sample_from_f64(out_p + as<usize>(f) * elem_bytes, dst_format, as<f64>(in_p[f]));
             }
         }
         return;
@@ -691,17 +700,17 @@ void convert_from_f32_planar(const f32* const* src_planes,
         u8* row = out_base + as<usize>(f) * frame_stride;
         for (u32 c = 0; c < channels; ++c) {
             const f64 s = (src_planes && src_planes[c]) ? as<f64>(src_planes[c][f]) : 0.0;
-            detail::write_sample_from_f64(row + as<usize>(c) * elem_bytes, dst_format, s);
+            write_sample_from_f64(row + as<usize>(c) * elem_bytes, dst_format, s);
         }
     }
 }
 
-void convert_to_f32_planar(const void* src,
-                           SampleFormat src_format,
-                           ChannelLayout src_layout,
-                           u32 channels,
-                           u32 frames,
-                           f32* const* dst_planes) noexcept {
+void convert_to_f32_planar_raw(const void* src,
+                               SampleFormat src_format,
+                               ChannelLayout src_layout,
+                               u32 channels,
+                               u32 frames,
+                               f32* const* dst_planes) noexcept {
     if (!src || !dst_planes || channels == 0 || frames == 0) return;
     const usize elem_bytes = sample_format_bytes(src_format);
     if (src_layout == ChannelLayout::Planar) {
@@ -725,7 +734,7 @@ void convert_to_f32_planar(const void* src,
             }
             const u8* in_p = static_cast<const u8*>(src_planes[c]);
             for (u32 f = 0; f < frames; ++f) {
-                dst_planes[c][f] = as<f32>(detail::read_sample_as_f64(in_p + as<usize>(f) * elem_bytes, src_format));
+                dst_planes[c][f] = as<f32>(read_sample_as_f64(in_p + as<usize>(f) * elem_bytes, src_format));
             }
         }
         return;
@@ -737,57 +746,280 @@ void convert_to_f32_planar(const void* src,
         const u8* row = in_base + as<usize>(f) * frame_stride;
         for (u32 c = 0; c < channels; ++c) {
             if (dst_planes[c]) {
-                dst_planes[c][f] = as<f32>(detail::read_sample_as_f64(row + as<usize>(c) * elem_bytes, src_format));
+                dst_planes[c][f] = as<f32>(read_sample_as_f64(row + as<usize>(c) * elem_bytes, src_format));
             }
         }
     }
 }
 
-void convert_samples(const void* src,
-                     SampleFormat src_format,
-                     ChannelLayout src_layout,
-                     void* dst,
-                     SampleFormat dst_format,
-                     ChannelLayout dst_layout,
-                     u32 channels,
-                     u32 frames) noexcept {
-    if (!src || !dst || channels == 0 || frames == 0) return;
+} // namespace detail
 
-    if (src_format == dst_format && src_layout == dst_layout) {
-        const usize elem_bytes = sample_format_bytes(src_format);
-        if (src_layout == ChannelLayout::Interleaved) {
-            mem_copy(dst, src, as<usize>(channels) * as<usize>(frames) * elem_bytes);
-        } else {
-            const void* const* sp = static_cast<const void* const*>(src);
-            void* const* dp = static_cast<void* const*>(dst);
-            for (u32 c = 0; c < channels; ++c) {
-                if (sp[c] && dp[c]) mem_copy(dp[c], sp[c], as<usize>(frames) * elem_bytes);
+Error convert_from_f32_planar_to_interleaved(ArrayRef<ArrayRef<f32>> src_planes,
+                                             SampleFormat dst_format,
+                                             u32 channels,
+                                             u32 frames,
+                                             MutByteRef dst) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize dst_eb = sample_format_bytes(dst_format);
+    if (dst_eb == 0 || src_planes.size() < channels) return Error(ErrorCode::InvalidArgument);
+    const usize total_bytes = as<usize>(channels) * as<usize>(frames) * dst_eb;
+    if (dst.size() < total_bytes) return Error(ErrorCode::InvalidArgument);
+
+    for (u32 c = 0; c < channels; ++c) {
+        if (!src_planes[c].empty() && src_planes[c].size() < frames) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+
+    u8* out_base = dst.data();
+    const usize frame_stride = as<usize>(channels) * dst_eb;
+    for (u32 f = 0; f < frames; ++f) {
+        u8* row = out_base + as<usize>(f) * frame_stride;
+        for (u32 c = 0; c < channels; ++c) {
+            const f64 s = src_planes[c].empty() ? 0.0 : as<f64>(src_planes[c][f]);
+            detail::write_sample_from_f64(row + as<usize>(c) * dst_eb, dst_format, s);
+        }
+    }
+    return Error::ok();
+}
+
+Error convert_from_f32_planar_to_planar(ArrayRef<ArrayRef<f32>> src_planes,
+                                        SampleFormat dst_format,
+                                        u32 channels,
+                                        u32 frames,
+                                        ArrayRef<MutByteRef> dst_planes) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize dst_eb = sample_format_bytes(dst_format);
+    if (dst_eb == 0 || src_planes.size() < channels || dst_planes.size() < channels) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    const usize plane_bytes = as<usize>(frames) * dst_eb;
+    for (u32 c = 0; c < channels; ++c) {
+        if ((!src_planes[c].empty() && src_planes[c].size() < frames) || dst_planes[c].size() < plane_bytes) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (dst_format == SampleFormat::F32) {
+        for (u32 c = 0; c < channels; ++c) {
+            if (!src_planes[c].empty()) {
+                mem_copy(dst_planes[c].data(), src_planes[c].data(), plane_bytes);
+            } else {
+                mem_zero(dst_planes[c].data(), plane_bytes);
             }
         }
-        return;
+        return Error::ok();
     }
 
-    const usize src_eb = sample_format_bytes(src_format);
-    const usize dst_eb = sample_format_bytes(dst_format);
-    const void* const* src_planes =
-        (src_layout == ChannelLayout::Planar) ? static_cast<const void* const*>(src) : nullptr;
-    void* const* dst_planes =
-        (dst_layout == ChannelLayout::Planar) ? static_cast<void* const*>(dst) : nullptr;
-    const u8* src_inter = (src_layout == ChannelLayout::Interleaved) ? static_cast<const u8*>(src) : nullptr;
-    u8* dst_inter = (dst_layout == ChannelLayout::Interleaved) ? static_cast<u8*>(dst) : nullptr;
-
-    for (u32 f = 0; f < frames; ++f) {
-        for (u32 c = 0; c < channels; ++c) {
-            const u8* sp = (src_layout == ChannelLayout::Planar)
-                               ? (static_cast<const u8*>(src_planes[c]) + as<usize>(f) * src_eb)
-                               : (src_inter + (as<usize>(f) * as<usize>(channels) + as<usize>(c)) * src_eb);
-            u8* dp = (dst_layout == ChannelLayout::Planar)
-                         ? (static_cast<u8*>(dst_planes[c]) + as<usize>(f) * dst_eb)
-                         : (dst_inter + (as<usize>(f) * as<usize>(channels) + as<usize>(c)) * dst_eb);
-            const f64 sample = detail::read_sample_as_f64(sp, src_format);
-            detail::write_sample_from_f64(dp, dst_format, sample);
+    for (u32 c = 0; c < channels; ++c) {
+        u8* out_p = dst_planes[c].data();
+        if (src_planes[c].empty()) {
+            mem_zero(out_p, plane_bytes);
+            continue;
+        }
+        const f32* in_p = src_planes[c].data();
+        for (u32 f = 0; f < frames; ++f) {
+            detail::write_sample_from_f64(out_p + as<usize>(f) * dst_eb, dst_format, as<f64>(in_p[f]));
         }
     }
+    return Error::ok();
+}
+
+Error convert_interleaved_to_f32_planar(ByteRef src,
+                                        SampleFormat src_format,
+                                        u32 channels,
+                                        u32 frames,
+                                        ArrayRef<MutArrayRef<f32>> dst_planes) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize src_eb = sample_format_bytes(src_format);
+    if (src_eb == 0 || dst_planes.size() < channels) return Error(ErrorCode::InvalidArgument);
+    const usize total_bytes = as<usize>(channels) * as<usize>(frames) * src_eb;
+    if (src.size() < total_bytes) return Error(ErrorCode::InvalidArgument);
+    for (u32 c = 0; c < channels; ++c) {
+        if (!dst_planes[c].empty() && dst_planes[c].size() < frames) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const u8* in_base = src.data();
+    const usize frame_stride = as<usize>(channels) * src_eb;
+    for (u32 f = 0; f < frames; ++f) {
+        const u8* row = in_base + as<usize>(f) * frame_stride;
+        for (u32 c = 0; c < channels; ++c) {
+            if (!dst_planes[c].empty()) {
+                dst_planes[c][f] = as<f32>(detail::read_sample_as_f64(row + as<usize>(c) * src_eb, src_format));
+            }
+        }
+    }
+    return Error::ok();
+}
+
+Error convert_planar_to_f32_planar(ArrayRef<ByteRef> src_planes,
+                                   SampleFormat src_format,
+                                   u32 channels,
+                                   u32 frames,
+                                   ArrayRef<MutArrayRef<f32>> dst_planes) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize src_eb = sample_format_bytes(src_format);
+    if (src_eb == 0 || src_planes.size() < channels || dst_planes.size() < channels) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    const usize plane_bytes = as<usize>(frames) * src_eb;
+    for (u32 c = 0; c < channels; ++c) {
+        if ((!src_planes[c].empty() && src_planes[c].size() < plane_bytes) ||
+            (!dst_planes[c].empty() && dst_planes[c].size() < frames)) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (src_format == SampleFormat::F32) {
+        for (u32 c = 0; c < channels; ++c) {
+            if (dst_planes[c].empty()) continue;
+            if (!src_planes[c].empty()) {
+                mem_copy(dst_planes[c].data(), src_planes[c].data(), plane_bytes);
+            } else {
+                mem_zero(dst_planes[c].data(), plane_bytes);
+            }
+        }
+        return Error::ok();
+    }
+
+    for (u32 c = 0; c < channels; ++c) {
+        if (dst_planes[c].empty()) continue;
+        if (src_planes[c].empty()) {
+            mem_zero(dst_planes[c].data(), as<usize>(frames) * sizeof(f32));
+            continue;
+        }
+        const u8* in_p = src_planes[c].data();
+        for (u32 f = 0; f < frames; ++f) {
+            dst_planes[c][f] = as<f32>(detail::read_sample_as_f64(in_p + as<usize>(f) * src_eb, src_format));
+        }
+    }
+    return Error::ok();
+}
+
+Error convert_samples_interleaved(ByteRef src,
+                                  SampleFormat src_format,
+                                  SampleFormat dst_format,
+                                  u32 channels,
+                                  u32 frames,
+                                  MutByteRef dst) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize src_eb = sample_format_bytes(src_format);
+    const usize dst_eb = sample_format_bytes(dst_format);
+    if (src_eb == 0 || dst_eb == 0) return Error(ErrorCode::InvalidArgument);
+    const usize count = as<usize>(channels) * as<usize>(frames);
+    if (src.size() < count * src_eb || dst.size() < count * dst_eb) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    if (src_format == dst_format) {
+        mem_copy(dst.data(), src.data(), count * src_eb);
+        return Error::ok();
+    }
+    const u8* in_p = src.data();
+    u8* out_p = dst.data();
+    for (usize i = 0; i < count; ++i) {
+        const f64 s = detail::read_sample_as_f64(in_p + i * src_eb, src_format);
+        detail::write_sample_from_f64(out_p + i * dst_eb, dst_format, s);
+    }
+    return Error::ok();
+}
+
+Error convert_samples_planar(ArrayRef<ByteRef> src_planes,
+                             SampleFormat src_format,
+                             SampleFormat dst_format,
+                             u32 channels,
+                             u32 frames,
+                             ArrayRef<MutByteRef> dst_planes) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize src_eb = sample_format_bytes(src_format);
+    const usize dst_eb = sample_format_bytes(dst_format);
+    if (src_eb == 0 || dst_eb == 0 || src_planes.size() < channels || dst_planes.size() < channels) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    for (u32 c = 0; c < channels; ++c) {
+        if (src_planes[c].size() < as<usize>(frames) * src_eb ||
+            dst_planes[c].size() < as<usize>(frames) * dst_eb) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+    if (src_format == dst_format) {
+        for (u32 c = 0; c < channels; ++c) {
+            mem_copy(dst_planes[c].data(), src_planes[c].data(), as<usize>(frames) * src_eb);
+        }
+        return Error::ok();
+    }
+    for (u32 c = 0; c < channels; ++c) {
+        const u8* in_p = src_planes[c].data();
+        u8* out_p = dst_planes[c].data();
+        for (u32 f = 0; f < frames; ++f) {
+            const f64 s = detail::read_sample_as_f64(in_p + as<usize>(f) * src_eb, src_format);
+            detail::write_sample_from_f64(out_p + as<usize>(f) * dst_eb, dst_format, s);
+        }
+    }
+    return Error::ok();
+}
+
+Error convert_samples_planar_to_interleaved(ArrayRef<ByteRef> src_planes,
+                                            SampleFormat src_format,
+                                            SampleFormat dst_format,
+                                            u32 channels,
+                                            u32 frames,
+                                            MutByteRef dst) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize src_eb = sample_format_bytes(src_format);
+    const usize dst_eb = sample_format_bytes(dst_format);
+    if (src_eb == 0 || dst_eb == 0 || src_planes.size() < channels) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    if (dst.size() < as<usize>(channels) * as<usize>(frames) * dst_eb) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    for (u32 c = 0; c < channels; ++c) {
+        if (src_planes[c].size() < as<usize>(frames) * src_eb) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+    u8* dst_inter = dst.data();
+    for (u32 f = 0; f < frames; ++f) {
+        for (u32 c = 0; c < channels; ++c) {
+            const u8* sp = src_planes[c].data() + as<usize>(f) * src_eb;
+            u8* dp = dst_inter + (as<usize>(f) * as<usize>(channels) + as<usize>(c)) * dst_eb;
+            detail::write_sample_from_f64(dp, dst_format, detail::read_sample_as_f64(sp, src_format));
+        }
+    }
+    return Error::ok();
+}
+
+Error convert_samples_interleaved_to_planar(ByteRef src,
+                                            SampleFormat src_format,
+                                            SampleFormat dst_format,
+                                            u32 channels,
+                                            u32 frames,
+                                            ArrayRef<MutByteRef> dst_planes) noexcept {
+    if (channels == 0 || frames == 0) return Error::ok();
+    const usize src_eb = sample_format_bytes(src_format);
+    const usize dst_eb = sample_format_bytes(dst_format);
+    if (src_eb == 0 || dst_eb == 0 || dst_planes.size() < channels) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    if (src.size() < as<usize>(channels) * as<usize>(frames) * src_eb) {
+        return Error(ErrorCode::InvalidArgument);
+    }
+    for (u32 c = 0; c < channels; ++c) {
+        if (dst_planes[c].size() < as<usize>(frames) * dst_eb) {
+            return Error(ErrorCode::InvalidArgument);
+        }
+    }
+    const u8* src_inter = src.data();
+    for (u32 f = 0; f < frames; ++f) {
+        for (u32 c = 0; c < channels; ++c) {
+            const u8* sp = src_inter + (as<usize>(f) * as<usize>(channels) + as<usize>(c)) * src_eb;
+            u8* dp = dst_planes[c].data() + as<usize>(f) * dst_eb;
+            detail::write_sample_from_f64(dp, dst_format, detail::read_sample_as_f64(sp, src_format));
+        }
+    }
+    return Error::ok();
 }
 
 // ============================================================================
@@ -892,8 +1124,18 @@ void AudioRingBuffer::clear() noexcept {
     m_read_pos.store(m_write_pos.load(MemoryOrder::Acquire), MemoryOrder::Release);
 }
 
-u32 AudioRingBuffer::write_planar(const f32* const* channels, u32 frames) noexcept {
+u32 AudioRingBuffer::write_planar(ArrayRef<ArrayRef<f32>> channels, u32 frames) noexcept {
     if (!m_data || frames == 0) return 0;
+    if (!channels.empty()) {
+        if (channels.size() < m_channels) return 0;
+        for (u32 c = 0; c < m_channels; ++c) {
+            if (!channels[c].empty()) {
+                frames = min(frames, as<u32>(channels[c].size()));
+            }
+        }
+        if (frames == 0) return 0;
+    }
+
     const u64 w = m_write_pos.load(MemoryOrder::Relaxed);
     const u64 r = m_read_pos.load(MemoryOrder::Acquire);
     const u32 avail = as<u32>(as<u64>(m_capacity) - (w - r));
@@ -906,10 +1148,10 @@ u32 AudioRingBuffer::write_planar(const f32* const* channels, u32 frames) noexce
 
     for (u32 c = 0; c < m_channels; ++c) {
         f32* dst = m_data + as<usize>(c) * as<usize>(m_capacity);
-        if (channels && channels[c]) {
-            mem_copy(dst + idx, channels[c], as<usize>(first) * sizeof(f32));
+        if (!channels.empty() && !channels[c].empty()) {
+            mem_copy(dst + idx, channels[c].data(), as<usize>(first) * sizeof(f32));
             if (second > 0) {
-                mem_copy(dst, channels[c] + first, as<usize>(second) * sizeof(f32));
+                mem_copy(dst, channels[c].data() + first, as<usize>(second) * sizeof(f32));
             }
         } else {
             mem_zero(dst + idx, as<usize>(first) * sizeof(f32));
@@ -923,14 +1165,20 @@ u32 AudioRingBuffer::write_planar(const f32* const* channels, u32 frames) noexce
     return to_write;
 }
 
-u32 AudioRingBuffer::write_interleaved(const f32* data, u32 frames) noexcept {
-    if (!m_data || frames == 0) return 0;
+u32 AudioRingBuffer::write_interleaved(ArrayRef<f32> samples, u32 frames) noexcept {
+    if (!m_data || frames == 0 || m_channels == 0) return 0;
+    if (!samples.empty()) {
+        frames = min(frames, as<u32>(samples.size() / as<usize>(m_channels)));
+        if (frames == 0) return 0;
+    }
+
     const u64 w = m_write_pos.load(MemoryOrder::Relaxed);
     const u64 r = m_read_pos.load(MemoryOrder::Acquire);
     const u32 avail = as<u32>(as<u64>(m_capacity) - (w - r));
     const u32 to_write = min(frames, avail);
     if (to_write == 0) return 0;
 
+    const f32* data = samples.empty() ? nullptr : samples.data();
     for (u32 f = 0; f < to_write; ++f) {
         const u32 idx = as<u32>(w + f) & m_mask;
         for (u32 c = 0; c < m_channels; ++c) {
@@ -943,8 +1191,18 @@ u32 AudioRingBuffer::write_interleaved(const f32* data, u32 frames) noexcept {
     return to_write;
 }
 
-u32 AudioRingBuffer::read_planar(f32* const* channels, u32 frames) noexcept {
+u32 AudioRingBuffer::read_planar(ArrayRef<MutArrayRef<f32>> channels, u32 frames) noexcept {
     if (!m_data || frames == 0) return 0;
+    if (!channels.empty()) {
+        if (channels.size() < m_channels) return 0;
+        for (u32 c = 0; c < m_channels; ++c) {
+            if (!channels[c].empty()) {
+                frames = min(frames, as<u32>(channels[c].size()));
+            }
+        }
+        if (frames == 0) return 0;
+    }
+
     const u64 r = m_read_pos.load(MemoryOrder::Relaxed);
     const u64 w = m_write_pos.load(MemoryOrder::Acquire);
     const u32 avail = as<u32>(w - r);
@@ -956,11 +1214,11 @@ u32 AudioRingBuffer::read_planar(f32* const* channels, u32 frames) noexcept {
     const u32 second = to_read - first;
 
     for (u32 c = 0; c < m_channels; ++c) {
-        if (!channels || !channels[c]) continue;
+        if (channels.empty() || channels[c].empty()) continue;
         const f32* src = m_data + as<usize>(c) * as<usize>(m_capacity);
-        mem_copy(channels[c], src + idx, as<usize>(first) * sizeof(f32));
+        mem_copy(channels[c].data(), src + idx, as<usize>(first) * sizeof(f32));
         if (second > 0) {
-            mem_copy(channels[c] + first, src, as<usize>(second) * sizeof(f32));
+            mem_copy(channels[c].data() + first, src, as<usize>(second) * sizeof(f32));
         }
     }
 
@@ -968,15 +1226,21 @@ u32 AudioRingBuffer::read_planar(f32* const* channels, u32 frames) noexcept {
     return to_read;
 }
 
-u32 AudioRingBuffer::read_interleaved(f32* data, u32 frames) noexcept {
-    if (!m_data || frames == 0) return 0;
+u32 AudioRingBuffer::read_interleaved(MutArrayRef<f32> samples, u32 frames) noexcept {
+    if (!m_data || frames == 0 || m_channels == 0) return 0;
+    if (!samples.empty()) {
+        frames = min(frames, as<u32>(samples.size() / as<usize>(m_channels)));
+        if (frames == 0) return 0;
+    }
+
     const u64 r = m_read_pos.load(MemoryOrder::Relaxed);
     const u64 w = m_write_pos.load(MemoryOrder::Acquire);
     const u32 avail = as<u32>(w - r);
     const u32 to_read = min(frames, avail);
     if (to_read == 0) return 0;
 
-    if (data) {
+    if (!samples.empty()) {
+        f32* data = samples.data();
         for (u32 f = 0; f < to_read; ++f) {
             const u32 idx = as<u32>(r + f) & m_mask;
             for (u32 c = 0; c < m_channels; ++c) {
@@ -1123,13 +1387,41 @@ void AudioStream::set_error_callback(StreamErrorCallback callback) {
     m_impl->rt.error_callback = move(callback);
 }
 
-Error AudioStream::dummy_process_block(const f32* const* injected_in,
-                                       f32* const* captured_out,
+Error AudioStream::dummy_process_block(ArrayRef<ArrayRef<f32>> injected_in,
+                                       ArrayRef<MutArrayRef<f32>> captured_out,
                                        u32 frames,
                                        StreamStatus injected_status) noexcept {
     if (!m_impl || !m_impl->ops || !m_impl->backend_stream) return Error(ErrorCode::InvalidArgument);
     if (!m_impl->ops->dummy_process_block) return Error(ErrorCode::NotSupported);
-    return m_impl->ops->dummy_process_block(m_impl->backend_stream, injected_in, captured_out, frames, injected_status);
+
+    const u32 eff_frames = (frames == 0) ? m_impl->rt.buffer_frames : frames;
+    StaticArray<const f32*, kMaxChannels> in_ptrs{};
+    const f32* const* raw_in = nullptr;
+    if (!injected_in.empty()) {
+        if (injected_in.size() < m_impl->rt.input_channels) return Error(ErrorCode::InvalidArgument);
+        for (u32 c = 0; c < m_impl->rt.input_channels; ++c) {
+            if (!injected_in[c].empty() && injected_in[c].size() < eff_frames) {
+                return Error(ErrorCode::InvalidArgument);
+            }
+            in_ptrs[c] = injected_in[c].empty() ? nullptr : injected_in[c].data();
+        }
+        raw_in = in_ptrs.data();
+    }
+
+    StaticArray<f32*, kMaxChannels> out_ptrs{};
+    f32* const* raw_out = nullptr;
+    if (!captured_out.empty()) {
+        if (captured_out.size() < m_impl->rt.output_channels) return Error(ErrorCode::InvalidArgument);
+        for (u32 c = 0; c < m_impl->rt.output_channels; ++c) {
+            if (!captured_out[c].empty() && captured_out[c].size() < eff_frames) {
+                return Error(ErrorCode::InvalidArgument);
+            }
+            out_ptrs[c] = captured_out[c].empty() ? nullptr : captured_out[c].data();
+        }
+        raw_out = out_ptrs.data();
+    }
+
+    return m_impl->ops->dummy_process_block(m_impl->backend_stream, raw_in, raw_out, frames, injected_status);
 }
 
 // ============================================================================

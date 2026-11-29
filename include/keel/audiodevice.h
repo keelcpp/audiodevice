@@ -13,6 +13,10 @@
 
 namespace keel::audiodevice {
 
+namespace detail {
+struct StreamRuntime;
+} // namespace detail
+
 inline constexpr u32 kMaxChannels = 64;
 
 enum class Backend : u8 {
@@ -26,17 +30,18 @@ enum class Backend : u8 {
 };
 
 enum class SampleFormat : u8 {
-    I8 = 0,
-    I16,
-    I24, // Packed 3-byte signed 24-bit little-endian PCM
-    I32,
-    F32,
-    F64,
+    U8 = 0, // Unsigned 8-bit PCM (0..255, center 128)
+    I8,     // Signed 8-bit PCM (-128..127)
+    I16,    // Signed 16-bit PCM
+    I24,    // Packed 3-byte signed 24-bit little-endian PCM
+    I32,    // Signed 32-bit PCM
+    F32,    // IEEE 754 32-bit float
+    F64,    // IEEE 754 64-bit float
 };
 
 enum class ChannelLayout : u8 {
-    Planar = 0,  // Separate SIMD-aligned buffer per channel: planes[ch][frame]
-    Interleaved, // Interleaved frame buffer: data[frame * channels + ch]
+    Interleaved = 0, // Interleaved frame buffer: data[frame * channels + ch]
+    Planar = 1,      // Separate SIMD-aligned buffer per channel: planes[ch][frame]
 };
 
 enum class ShareMode : u8 {
@@ -99,6 +104,7 @@ enum class DeviceEvent : u8 {
 
 [[nodiscard]] constexpr usize sample_format_bytes(SampleFormat fmt) noexcept {
     switch (fmt) {
+    case SampleFormat::U8:
     case SampleFormat::I8:
         return 1;
     case SampleFormat::I16:
@@ -116,6 +122,8 @@ enum class DeviceEvent : u8 {
 
 [[nodiscard]] constexpr StringRef sample_format_name(SampleFormat fmt) noexcept {
     switch (fmt) {
+    case SampleFormat::U8:
+        return "u8";
     case SampleFormat::I8:
         return "i8";
     case SampleFormat::I16:
@@ -233,12 +241,6 @@ struct StreamConfig {
 };
 
 struct ProcessContext {
-    const void* const* input_planes = nullptr;
-    void* const* output_planes = nullptr;
-
-    const void* input_interleaved = nullptr;
-    void* output_interleaved = nullptr;
-
     u32 frame_count = 0;
     u32 input_channels = 0;
     u32 output_channels = 0;
@@ -255,34 +257,73 @@ struct ProcessContext {
     Arena* scratch = nullptr;
 
     template <typename T>
-    [[nodiscard]] ArrayRef<T> in_channel(u32 ch) const noexcept {
+    [[nodiscard]] ArrayRef<T> in_channel(u32 ch) const noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Planar);
-        KEEL_ASSERT(input_planes != nullptr && ch < input_channels);
-        return ArrayRef<T>(static_cast<const T*>(input_planes[ch]), as<usize>(frame_count));
+        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        KEEL_ASSERT(m_input_planes != nullptr && ch < input_channels);
+        return ArrayRef<T>(static_cast<const T*>(m_input_planes[ch]), as<usize>(frame_count));
     }
 
     template <typename T>
-    [[nodiscard]] MutArrayRef<T> out_channel(u32 ch) const noexcept {
+    [[nodiscard]] MutArrayRef<T> out_channel(u32 ch) noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Planar);
-        KEEL_ASSERT(output_planes != nullptr && ch < output_channels);
-        return MutArrayRef<T>(static_cast<T*>(output_planes[ch]), as<usize>(frame_count));
+        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        KEEL_ASSERT(m_output_planes != nullptr && ch < output_channels);
+        return MutArrayRef<T>(static_cast<T*>(m_output_planes[ch]), as<usize>(frame_count));
+    }
+
+    [[nodiscard]] ByteRef in_channel_bytes(u32 ch) const noexcept KEEL_LIFETIMEBOUND {
+        KEEL_ASSERT(layout == ChannelLayout::Planar);
+        KEEL_ASSERT(m_input_planes != nullptr && ch < input_channels);
+        return ByteRef(static_cast<const u8*>(m_input_planes[ch]),
+                       as<usize>(frame_count) * sample_format_bytes(format));
+    }
+
+    [[nodiscard]] MutByteRef out_channel_bytes(u32 ch) noexcept KEEL_LIFETIMEBOUND {
+        KEEL_ASSERT(layout == ChannelLayout::Planar);
+        KEEL_ASSERT(m_output_planes != nullptr && ch < output_channels);
+        return MutByteRef(static_cast<u8*>(m_output_planes[ch]),
+                          as<usize>(frame_count) * sample_format_bytes(format));
     }
 
     template <typename T>
-    [[nodiscard]] ArrayRef<T> in_interleaved() const noexcept {
+    [[nodiscard]] ArrayRef<T> in_interleaved() const noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Interleaved);
-        if (!input_interleaved || input_channels == 0 || frame_count == 0) return {};
-        return ArrayRef<T>(static_cast<const T*>(input_interleaved),
+        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        if (!m_input_interleaved || input_channels == 0 || frame_count == 0) return {};
+        return ArrayRef<T>(static_cast<const T*>(m_input_interleaved),
                            as<usize>(frame_count) * as<usize>(input_channels));
     }
 
     template <typename T>
-    [[nodiscard]] MutArrayRef<T> out_interleaved() const noexcept {
+    [[nodiscard]] MutArrayRef<T> out_interleaved() noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Interleaved);
-        if (!output_interleaved || output_channels == 0 || frame_count == 0) return {};
-        return MutArrayRef<T>(static_cast<T*>(output_interleaved),
+        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        if (!m_output_interleaved || output_channels == 0 || frame_count == 0) return {};
+        return MutArrayRef<T>(static_cast<T*>(m_output_interleaved),
                               as<usize>(frame_count) * as<usize>(output_channels));
     }
+
+    [[nodiscard]] ByteRef in_interleaved_bytes() const noexcept KEEL_LIFETIMEBOUND {
+        KEEL_ASSERT(layout == ChannelLayout::Interleaved);
+        if (!m_input_interleaved || input_channels == 0 || frame_count == 0) return {};
+        return ByteRef(static_cast<const u8*>(m_input_interleaved),
+                       as<usize>(frame_count) * as<usize>(input_channels) * sample_format_bytes(format));
+    }
+
+    [[nodiscard]] MutByteRef out_interleaved_bytes() noexcept KEEL_LIFETIMEBOUND {
+        KEEL_ASSERT(layout == ChannelLayout::Interleaved);
+        if (!m_output_interleaved || output_channels == 0 || frame_count == 0) return {};
+        return MutByteRef(static_cast<u8*>(m_output_interleaved),
+                          as<usize>(frame_count) * as<usize>(output_channels) * sample_format_bytes(format));
+    }
+
+private:
+    friend struct detail::StreamRuntime;
+    const void* const* m_input_planes = nullptr;
+    void* const* m_output_planes = nullptr;
+    const void* m_input_interleaved = nullptr;
+    void* m_output_interleaved = nullptr;
 };
 
 struct StreamMetrics {
@@ -318,15 +359,16 @@ public:
                                                         Allocator* alloc = nullptr);
 
     // Returns number of frames actually written (<= frames). Safe to call from single producer thread.
-    u32 write_planar(const f32* const* channels, u32 frames) noexcept;
-    u32 write_interleaved(const f32* data, u32 frames) noexcept;
+    // Empty channel slices (or empty `channels` / `samples`) write silence for up to `frames` frames.
+    [[nodiscard]] u32 write_planar(ArrayRef<ArrayRef<f32>> channels, u32 frames) noexcept;
+    [[nodiscard]] u32 write_interleaved(ArrayRef<f32> samples, u32 frames) noexcept;
 
     // Returns number of frames actually read (<= frames). Safe to call from single consumer thread.
-    u32 read_planar(f32* const* channels, u32 frames) noexcept;
-    u32 read_interleaved(f32* data, u32 frames) noexcept;
+    [[nodiscard]] u32 read_planar(ArrayRef<MutArrayRef<f32>> channels, u32 frames) noexcept;
+    [[nodiscard]] u32 read_interleaved(MutArrayRef<f32> samples, u32 frames) noexcept;
 
     // Drops up to `frames` readable frames from the consumer side. Returns number dropped.
-    u32 discard(u32 frames) noexcept;
+    [[nodiscard]] u32 discard(u32 frames) noexcept;
 
     void clear() noexcept;
 
@@ -359,9 +401,9 @@ public:
     AudioStream(AudioStream&& other) noexcept;
     AudioStream& operator=(AudioStream&& other) noexcept;
 
-    Error start() noexcept;
-    Error stop() noexcept;
-    Error abort() noexcept;
+    [[nodiscard]] Error start() noexcept;
+    [[nodiscard]] Error stop() noexcept;
+    [[nodiscard]] Error abort() noexcept;
     void close() noexcept;
 
     [[nodiscard]] bool is_open() const noexcept;
@@ -382,12 +424,12 @@ public:
     void set_error_callback(StreamErrorCallback callback);
 
     // Deterministic manual stepping for `Backend::Dummy` streams (returns NotSupported on other backends).
-    // `injected_in` / `captured_out` are optional planar f32 arrays of size [channels][frames].
+    // `injected_in` / `captured_out` are optional planar f32 slices of size [channels][frames].
     // If `frames == 0`, uses the stream's configured `buffer_frames`.
-    Error dummy_process_block(const f32* const* injected_in = nullptr,
-                              f32* const* captured_out = nullptr,
-                              u32 frames = 0,
-                              StreamStatus injected_status = StreamStatus::None) noexcept;
+    [[nodiscard]] Error dummy_process_block(ArrayRef<ArrayRef<f32>> injected_in = {},
+                                            ArrayRef<MutArrayRef<f32>> captured_out = {},
+                                            u32 frames = 0,
+                                            StreamStatus injected_status = StreamStatus::None) noexcept;
 
 private:
     friend class AudioContext;
@@ -420,12 +462,12 @@ public:
     [[nodiscard]] Result<DeviceInfo> default_input_device(Allocator* alloc = nullptr) const;
     [[nodiscard]] Result<DeviceInfo> find_device(StringRef device_id, Allocator* alloc = nullptr) const;
 
-    Error set_device_change_callback(DeviceChangeCallback callback);
+    [[nodiscard]] Error set_device_change_callback(DeviceChangeCallback callback);
 
     [[nodiscard]] Result<AudioStream> open_stream(const StreamConfig& config, ProcessCallback callback);
 
     // Opens the hardware driver's native control panel (supported on ASIO; returns NotSupported elsewhere).
-    Error show_control_panel(StringRef device_id = {});
+    [[nodiscard]] Error show_control_panel(StringRef device_id = {});
 
 private:
     struct Impl;
@@ -433,28 +475,57 @@ private:
     Impl* m_impl = nullptr;
 };
 
-// Utility conversion functions between canonical planar `f32` and packed/interleaved sample formats.
-void convert_from_f32_planar(const f32* const* src_planes,
-                             u32 channels,
-                             u32 frames,
-                             void* dst,
-                             SampleFormat dst_format,
-                             ChannelLayout dst_layout) noexcept;
+// Type-safe sample format & channel layout conversion utilities (f64 intermediate for full 32/53-bit fidelity).
+[[nodiscard]] Error convert_from_f32_planar_to_interleaved(ArrayRef<ArrayRef<f32>> src_planes,
+                                                           SampleFormat dst_format,
+                                                           u32 channels,
+                                                           u32 frames,
+                                                           MutByteRef dst) noexcept;
 
-void convert_to_f32_planar(const void* src,
-                           SampleFormat src_format,
-                           ChannelLayout src_layout,
-                           u32 channels,
-                           u32 frames,
-                           f32* const* dst_planes) noexcept;
+[[nodiscard]] Error convert_from_f32_planar_to_planar(ArrayRef<ArrayRef<f32>> src_planes,
+                                                      SampleFormat dst_format,
+                                                      u32 channels,
+                                                      u32 frames,
+                                                      ArrayRef<MutByteRef> dst_planes) noexcept;
 
-void convert_samples(const void* src,
-                     SampleFormat src_format,
-                     ChannelLayout src_layout,
-                     void* dst,
-                     SampleFormat dst_format,
-                     ChannelLayout dst_layout,
-                     u32 channels,
-                     u32 frames) noexcept;
+[[nodiscard]] Error convert_interleaved_to_f32_planar(ByteRef src,
+                                                      SampleFormat src_format,
+                                                      u32 channels,
+                                                      u32 frames,
+                                                      ArrayRef<MutArrayRef<f32>> dst_planes) noexcept;
+
+[[nodiscard]] Error convert_planar_to_f32_planar(ArrayRef<ByteRef> src_planes,
+                                                 SampleFormat src_format,
+                                                 u32 channels,
+                                                 u32 frames,
+                                                 ArrayRef<MutArrayRef<f32>> dst_planes) noexcept;
+
+[[nodiscard]] Error convert_samples_interleaved(ByteRef src,
+                                                SampleFormat src_format,
+                                                SampleFormat dst_format,
+                                                u32 channels,
+                                                u32 frames,
+                                                MutByteRef dst) noexcept;
+
+[[nodiscard]] Error convert_samples_planar(ArrayRef<ByteRef> src_planes,
+                                           SampleFormat src_format,
+                                           SampleFormat dst_format,
+                                           u32 channels,
+                                           u32 frames,
+                                           ArrayRef<MutByteRef> dst_planes) noexcept;
+
+[[nodiscard]] Error convert_samples_planar_to_interleaved(ArrayRef<ByteRef> src_planes,
+                                                          SampleFormat src_format,
+                                                          SampleFormat dst_format,
+                                                          u32 channels,
+                                                          u32 frames,
+                                                          MutByteRef dst) noexcept;
+
+[[nodiscard]] Error convert_samples_interleaved_to_planar(ByteRef src,
+                                                          SampleFormat src_format,
+                                                          SampleFormat dst_format,
+                                                          u32 channels,
+                                                          u32 frames,
+                                                          ArrayRef<MutByteRef> dst_planes) noexcept;
 
 } // namespace keel::audiodevice

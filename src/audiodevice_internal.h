@@ -3,6 +3,7 @@
 #include "keel/audiodevice.h"
 #include "keel/bits.h"
 #include "keel/math.h"
+#include "keel/static_array.h"
 #include "keel/sync.h"
 #include "keel/time.h"
 
@@ -15,6 +16,20 @@ struct DenormalState {
 
 DenormalState enter_denormal_flush() noexcept;
 void leave_denormal_flush(DenormalState state) noexcept;
+
+void convert_from_f32_planar_raw(const f32* const* src_planes,
+                                 u32 channels,
+                                 u32 frames,
+                                 void* dst,
+                                 SampleFormat dst_format,
+                                 ChannelLayout dst_layout) noexcept;
+
+void convert_to_f32_planar_raw(const void* src,
+                               SampleFormat src_format,
+                               ChannelLayout src_layout,
+                               u32 channels,
+                               u32 frames,
+                               f32* const* dst_planes) noexcept;
 
 // Aligns a frame count up to a multiple of `kSimdAlign / elem_size` so every planar channel pointer is SIMD-aligned.
 [[nodiscard]] inline u32 align_frame_stride(u32 frames, usize elem_size) noexcept {

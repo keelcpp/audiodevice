@@ -1125,7 +1125,12 @@ static void wasapi_capture_loop(WasapiStream* s, bool duplex) noexcept {
             ep.capture_client->ReleaseBuffer(num_frames);
 
             if (duplex) {
-                const u32 written = s->duplex_ring.write_planar(s->capture_planar.planes, frames);
+                StaticArray<ArrayRef<f32>, kMaxChannels> cap_slices{};
+                for (u32 c = 0; c < ep.user_channels; ++c) {
+                    cap_slices[c] = ArrayRef<f32>(s->capture_planar.planes[c], frames);
+                }
+                const u32 written = s->duplex_ring.write_planar(
+                    ArrayRef<ArrayRef<f32>>(cap_slices.data(), ep.user_channels), frames);
                 if (written < frames) {
                     s->rt->input_overflows.fetch_add(1, MemoryOrder::Relaxed);
                     s->rt->clock_drifts.fetch_add(1, MemoryOrder::Relaxed);
@@ -1200,7 +1205,12 @@ static void wasapi_render_loop(WasapiStream* s, bool duplex) noexcept {
                 }
             }
             if (s->duplex_primed.load(MemoryOrder::Acquire)) {
-                const u32 got = s->duplex_ring.read_planar(s->duplex_in_planar.planes, frames_to_write);
+                StaticArray<MutArrayRef<f32>, kMaxChannels> in_slices{};
+                for (u32 c = 0; c < s->rt->input_channels; ++c) {
+                    in_slices[c] = MutArrayRef<f32>(s->duplex_in_planar.planes[c], frames_to_write);
+                }
+                const u32 got = s->duplex_ring.read_planar(
+                    ArrayRef<MutArrayRef<f32>>(in_slices.data(), s->rt->input_channels), frames_to_write);
                 if (got < frames_to_write) {
                     status |= StreamStatus::ClockDrift;
                     for (u32 c = 0; c < s->rt->input_channels; ++c) {

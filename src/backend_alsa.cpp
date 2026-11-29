@@ -542,8 +542,8 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
                     for (u32 c = 0; c < s->in_ep.user_channels; ++c) {
                         sub_planes[c] = s->in_ep.plane_ptrs[s->in_ep.first_channel + c];
                     }
-                    convert_to_f32_planar(sub_planes, s->in_ep.hw_format, ChannelLayout::Planar, s->in_ep.user_channels,
-                                          n, s->in_planar.planes);
+                    convert_to_f32_planar_raw(sub_planes, s->in_ep.hw_format, ChannelLayout::Planar, s->in_ep.user_channels,
+                                              n, s->in_planar.planes);
                 } else {
                     f32* all_planes[kMaxChannels]{};
                     for (u32 c = 0; c < s->in_ep.hw_channels; ++c) {
@@ -551,8 +551,8 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
                                             ? s->in_planar.planes[c - s->in_ep.first_channel]
                                             : nullptr;
                     }
-                    convert_to_f32_planar(s->in_ep.io_buf, s->in_ep.hw_format, ChannelLayout::Interleaved,
-                                          s->in_ep.hw_channels, n, all_planes);
+                    convert_to_f32_planar_raw(s->in_ep.io_buf, s->in_ep.hw_format, ChannelLayout::Interleaved,
+                                              s->in_ep.hw_channels, n, all_planes);
                 }
             }
             in_ptrs = s->in_planar.planes;
@@ -569,8 +569,8 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
                 for (u32 c = 0; c < s->out_ep.user_channels; ++c) {
                     sub_planes[c] = s->out_ep.plane_ptrs[s->out_ep.first_channel + c];
                 }
-                convert_from_f32_planar(s->out_planar.planes, s->out_ep.user_channels, frames, sub_planes,
-                                        s->out_ep.hw_format, ChannelLayout::Planar);
+                convert_from_f32_planar_raw(s->out_planar.planes, s->out_ep.user_channels, frames, sub_planes,
+                                            s->out_ep.hw_format, ChannelLayout::Planar);
             } else {
                 const f32* all_planes[kMaxChannels]{};
                 for (u32 c = 0; c < s->out_ep.hw_channels; ++c) {
@@ -579,8 +579,8 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
                             ? s->out_planar.planes[c - s->out_ep.first_channel]
                             : nullptr;
                 }
-                convert_from_f32_planar(all_planes, s->out_ep.hw_channels, frames, s->out_ep.io_buf,
-                                        s->out_ep.hw_format, ChannelLayout::Interleaved);
+                convert_from_f32_planar_raw(all_planes, s->out_ep.hw_channels, frames, s->out_ep.io_buf,
+                                            s->out_ep.hw_format, ChannelLayout::Interleaved);
             }
 
             const snd_pcm_sframes_t put = s->out_ep.non_interleaved

@@ -2,6 +2,7 @@
 
 #include "keel/format.h"
 #include "keel/math.h"
+#include "keel/static_array.h"
 #include "keel/thread.h"
 #include "keel/time.h"
 
@@ -23,16 +24,19 @@ static u32 g_tests_failed = 0;
     } while (0)
 
 static void test_sample_conversions() {
+    CHECK(sample_format_bytes(SampleFormat::U8) == 1u);
+    CHECK(sample_format_name(SampleFormat::U8) == "u8");
+
     constexpr u32 kCh = 4;
     constexpr u32 kFrames = 17;
     f32 src_data[kCh][kFrames]{};
-    const f32* src_ptrs[kCh]{};
+    ArrayRef<f32> src_slices[kCh]{};
     f32 dst_data[kCh][kFrames]{};
-    f32* dst_ptrs[kCh]{};
+    MutArrayRef<f32> dst_slices[kCh]{};
 
     for (u32 c = 0; c < kCh; ++c) {
-        src_ptrs[c] = src_data[c];
-        dst_ptrs[c] = dst_data[c];
+        src_slices[c] = ArrayRef<f32>(src_data[c], kFrames);
+        dst_slices[c] = MutArrayRef<f32>(dst_data[c], kFrames);
         for (u32 f = 0; f < kFrames; ++f) {
             const f32 v = -0.95f + 1.9f * (as<f32>(c * kFrames + f) / as<f32>(kCh * kFrames - 1u));
             src_data[c][f] = v;
@@ -40,9 +44,9 @@ static void test_sample_conversions() {
     }
 
     // F32 planar -> I24 interleaved -> F32 planar (24-bit precision ~ 1.2e-7)
-    u8 i24_buf[kCh * kFrames * 3]{};
-    convert_from_f32_planar(src_ptrs, kCh, kFrames, i24_buf, SampleFormat::I24, ChannelLayout::Interleaved);
-    convert_to_f32_planar(i24_buf, SampleFormat::I24, ChannelLayout::Interleaved, kCh, kFrames, dst_ptrs);
+    StaticArray<u8, kCh * kFrames * 3> i24_buf{};
+    CHECK(convert_from_f32_planar_to_interleaved(src_slices, SampleFormat::I24, kCh, kFrames, i24_buf).is_ok());
+    CHECK(convert_interleaved_to_f32_planar(i24_buf, SampleFormat::I24, kCh, kFrames, dst_slices).is_ok());
     for (u32 c = 0; c < kCh; ++c) {
         for (u32 f = 0; f < kFrames; ++f) {
             CHECK(keel::abs(src_data[c][f] - dst_data[c][f]) < 2.0e-7f);
@@ -51,48 +55,78 @@ static void test_sample_conversions() {
 
     // F32 planar -> I16 planar -> I32 interleaved -> F64 planar -> F32 planar
     i16 i16_planes_raw[kCh][kFrames]{};
-    void* i16_planes[kCh]{};
-    for (u32 c = 0; c < kCh; ++c) i16_planes[c] = i16_planes_raw[c];
-    convert_from_f32_planar(src_ptrs, kCh, kFrames, i16_planes, SampleFormat::I16, ChannelLayout::Planar);
+    MutByteRef i16_planes_mut[kCh]{};
+    ByteRef i16_planes_const[kCh]{};
+    for (u32 c = 0; c < kCh; ++c) {
+        i16_planes_mut[c] = MutByteRef(reinterpret_cast<u8*>(i16_planes_raw[c]), kFrames * sizeof(i16));
+        i16_planes_const[c] = ByteRef(reinterpret_cast<const u8*>(i16_planes_raw[c]), kFrames * sizeof(i16));
+    }
+    CHECK(convert_from_f32_planar_to_planar(src_slices, SampleFormat::I16, kCh, kFrames, i16_planes_mut).is_ok());
 
     i32 i32_inter[kCh * kFrames]{};
-    convert_samples(i16_planes, SampleFormat::I16, ChannelLayout::Planar, i32_inter, SampleFormat::I32,
-                    ChannelLayout::Interleaved, kCh, kFrames);
+    MutByteRef i32_inter_mut(reinterpret_cast<u8*>(i32_inter), sizeof(i32_inter));
+    ByteRef i32_inter_const(reinterpret_cast<const u8*>(i32_inter), sizeof(i32_inter));
+    CHECK(convert_samples_planar_to_interleaved(i16_planes_const, SampleFormat::I16, SampleFormat::I32,
+                                                kCh, kFrames, i32_inter_mut).is_ok());
 
     f64 f64_planes_raw[kCh][kFrames]{};
-    void* f64_planes[kCh]{};
-    for (u32 c = 0; c < kCh; ++c) f64_planes[c] = f64_planes_raw[c];
-    convert_samples(i32_inter, SampleFormat::I32, ChannelLayout::Interleaved, f64_planes, SampleFormat::F64,
-                    ChannelLayout::Planar, kCh, kFrames);
+    MutByteRef f64_planes_mut[kCh]{};
+    ByteRef f64_planes_const[kCh]{};
+    for (u32 c = 0; c < kCh; ++c) {
+        f64_planes_mut[c] = MutByteRef(reinterpret_cast<u8*>(f64_planes_raw[c]), kFrames * sizeof(f64));
+        f64_planes_const[c] = ByteRef(reinterpret_cast<const u8*>(f64_planes_raw[c]), kFrames * sizeof(f64));
+    }
+    CHECK(convert_samples_interleaved_to_planar(i32_inter_const, SampleFormat::I32, SampleFormat::F64,
+                                                kCh, kFrames, f64_planes_mut).is_ok());
 
-    convert_to_f32_planar(f64_planes, SampleFormat::F64, ChannelLayout::Planar, kCh, kFrames, dst_ptrs);
+    CHECK(convert_planar_to_f32_planar(f64_planes_const, SampleFormat::F64, kCh, kFrames, dst_slices).is_ok());
     for (u32 c = 0; c < kCh; ++c) {
         for (u32 f = 0; f < kFrames; ++f) {
             CHECK(keel::abs(src_data[c][f] - dst_data[c][f]) < 4.0e-5f);
         }
     }
 
+    // U8 <-> I8 planar conversion
+    u8 u8_plane[4] = {0u, 128u, 192u, 255u};
+    i8 i8_plane[4]{};
+    u8 u8_rt[4]{};
+    const ByteRef u8_src[1] = {ByteRef(u8_plane, 4)};
+    MutByteRef i8_dst[1] = {MutByteRef(reinterpret_cast<u8*>(i8_plane), 4)};
+    const ByteRef i8_src[1] = {ByteRef(reinterpret_cast<const u8*>(i8_plane), 4)};
+    MutByteRef u8_dst[1] = {MutByteRef(u8_rt, 4)};
+    CHECK(convert_samples_planar(u8_src, SampleFormat::U8, SampleFormat::I8, 1, 4, i8_dst).is_ok());
+    CHECK(convert_samples_planar(i8_src, SampleFormat::I8, SampleFormat::U8, 1, 4, u8_dst).is_ok());
+    CHECK(u8_rt[0] == 0u && u8_rt[1] == 128u && u8_rt[2] == 192u && u8_rt[3] == 255u);
+
     // Clipping + NaN safety for I16
     u32 nan_bits = 0x7FC00000u;
     f32 qnan = 0.0f;
     mem_copy(&qnan, &nan_bits, sizeof(qnan));
     f32 edge[4] = {-2.5f, 2.5f, 0.0f, qnan};
-    const f32* edge_p[1] = {edge};
+    const ArrayRef<f32> edge_p[1] = {ArrayRef<f32>(edge, 4)};
     i16 edge_out[4]{};
-    convert_from_f32_planar(edge_p, 1, 4, edge_out, SampleFormat::I16, ChannelLayout::Interleaved);
+    CHECK(convert_from_f32_planar_to_interleaved(
+              edge_p, SampleFormat::I16, 1, 4,
+              MutByteRef(reinterpret_cast<u8*>(edge_out), sizeof(edge_out))).is_ok());
     CHECK(edge_out[0] == -32768);
     CHECK(edge_out[1] == 32767);
     CHECK(edge_out[2] == 0);
     CHECK(edge_out[3] == 0);
 
-    // Full 32-bit I32 <-> F64 lossless round-trip (verifies f64 intermediate never truncates to f32 24-bit mantissa)
+    // Undersized output buffer rejected cleanly
+    CHECK(!convert_from_f32_planar_to_interleaved(
+               edge_p, SampleFormat::I16, 1, 4, MutByteRef(reinterpret_cast<u8*>(edge_out), 2u)).is_ok());
+
+    // Full 32-bit I32 <-> F64 lossless round-trip
     const i32 exact_i32[4] = {2147483647, -2147483647, 0x12345679, -0x12345679};
     f64 tmp_f64[4]{};
     i32 rt_i32[4]{};
-    convert_samples(exact_i32, SampleFormat::I32, ChannelLayout::Interleaved, tmp_f64, SampleFormat::F64,
-                    ChannelLayout::Interleaved, 1, 4);
-    convert_samples(tmp_f64, SampleFormat::F64, ChannelLayout::Interleaved, rt_i32, SampleFormat::I32,
-                    ChannelLayout::Interleaved, 1, 4);
+    CHECK(convert_samples_interleaved(ByteRef(reinterpret_cast<const u8*>(exact_i32), sizeof(exact_i32)),
+                                      SampleFormat::I32, SampleFormat::F64, 1, 4,
+                                      MutByteRef(reinterpret_cast<u8*>(tmp_f64), sizeof(tmp_f64))).is_ok());
+    CHECK(convert_samples_interleaved(ByteRef(reinterpret_cast<const u8*>(tmp_f64), sizeof(tmp_f64)),
+                                      SampleFormat::F64, SampleFormat::I32, 1, 4,
+                                      MutByteRef(reinterpret_cast<u8*>(rt_i32), sizeof(rt_i32))).is_ok());
     for (u32 i = 0; i < 4; ++i) {
         CHECK(rt_i32[i] == exact_i32[i]);
     }
@@ -107,6 +141,21 @@ static void test_ring_buffer_spsc() {
     CHECK(rb.capacity_frames() == 512);
     CHECK(rb.available_read() == 0);
     CHECK(rb.available_write() == 512);
+
+    // Quick interleaved write/read/discard check
+    {
+        StaticArray<f32, kCh * 4> inter_in{};
+        StaticArray<f32, kCh * 4> inter_out{};
+        for (usize i = 0; i < inter_in.size(); ++i) inter_in[i] = as<f32>(i + 1u);
+        CHECK(rb.write_interleaved(inter_in, 4u) == 4u);
+        CHECK(rb.discard(1u) == 1u);
+        CHECK(rb.read_interleaved(inter_out, 3u) == 3u);
+        for (u32 f = 0; f < 3u; ++f) {
+            for (u32 c = 0; c < kCh; ++c) {
+                CHECK(inter_out[f * kCh + c] == inter_in[(f + 1u) * kCh + c]);
+            }
+        }
+    }
 
     // Concurrent SPSC transfer of 64,000 frames across 8 channels
     constexpr u32 kTotalFrames = 64000;
@@ -126,8 +175,8 @@ static void test_ring_buffer_spsc() {
             }
             u32 off = 0;
             while (off < n) {
-                const f32* sub[kCh]{};
-                for (u32 c = 0; c < kCh; ++c) sub[c] = buf[c] + off;
+                ArrayRef<f32> sub[kCh]{};
+                for (u32 c = 0; c < kCh; ++c) sub[c] = ArrayRef<f32>(buf[c] + off, n - off);
                 const u32 w = rb.write_planar(sub, n - off);
                 if (w == 0) thread_yield();
                 off += w;
@@ -138,13 +187,13 @@ static void test_ring_buffer_spsc() {
     CHECK(producer.is_ok());
 
     f32 rx[kCh][131]{};
-    f32* rx_ptrs[kCh]{};
-    for (u32 c = 0; c < kCh; ++c) rx_ptrs[c] = rx[c];
+    MutArrayRef<f32> rx_slices[kCh]{};
+    for (u32 c = 0; c < kCh; ++c) rx_slices[c] = MutArrayRef<f32>(rx[c], 131u);
 
     u32 received = 0;
     while (received < kTotalFrames) {
         const u32 want = min(131u, kTotalFrames - received);
-        const u32 got = rb.read_planar(rx_ptrs, want);
+        const u32 got = rb.read_planar(rx_slices, want);
         if (got == 0) {
             thread_yield();
             continue;
@@ -238,19 +287,19 @@ static void test_dummy_multichannel_and_alignment() {
     Array<f32> out_storage;
     in_storage.resize(32u * 256u);
     out_storage.resize(32u * 256u);
-    const f32* in_ptrs[32]{};
-    f32* out_ptrs[32]{};
+    ArrayRef<f32> in_slices[32]{};
+    MutArrayRef<f32> out_slices[32]{};
     for (u32 c = 0; c < 32; ++c) {
         f32* in_row = in_storage.data() + as<usize>(c) * 256u;
         f32* out_row = out_storage.data() + as<usize>(c) * 256u;
-        in_ptrs[c] = in_row;
-        out_ptrs[c] = out_row;
         for (u32 i = 0; i < 256; ++i) {
             in_row[i] = as<f32>(i) * 0.001f;
         }
+        in_slices[c] = ArrayRef<f32>(in_row, 256u);
+        out_slices[c] = MutArrayRef<f32>(out_row, 256u);
     }
 
-    CHECK(stream.dummy_process_block(in_ptrs, out_ptrs, 256, StreamStatus::InputOverflow).is_ok());
+    CHECK(stream.dummy_process_block(in_slices, out_slices, 256, StreamStatus::InputOverflow).is_ok());
     CHECK(all_aligned);
     CHECK(scratch_ok);
     CHECK(denormal_flushed);
@@ -311,10 +360,10 @@ static void test_fixed_block_size_adapter() {
         CHECK(stream.start().is_ok());
 
         f32 out_buf[2][100]{};
-        f32* out_ptrs[2] = {out_buf[0], out_buf[1]};
+        MutArrayRef<f32> out_slices[2] = {MutArrayRef<f32>(out_buf[0], 100u), MutArrayRef<f32>(out_buf[1], 100u)};
         u32 verified = 0;
         for (u32 step = 0; step < 20; ++step) {
-            CHECK(stream.dummy_process_block(nullptr, out_ptrs, 100).is_ok());
+            CHECK(stream.dummy_process_block({}, out_slices, 100).is_ok());
             for (u32 i = 0; i < 100; ++i) {
                 CHECK(out_buf[0][i] == as<f32>(verified));
                 CHECK(out_buf[1][i] == -as<f32>(verified));
@@ -354,8 +403,8 @@ static void test_fixed_block_size_adapter() {
 
         f32 in_buf[2][100]{};
         f32 out_buf[2][100]{};
-        const f32* in_ptrs[2] = {in_buf[0], in_buf[1]};
-        f32* out_ptrs[2] = {out_buf[0], out_buf[1]};
+        ArrayRef<f32> in_slices[2] = {ArrayRef<f32>(in_buf[0], 100u), ArrayRef<f32>(in_buf[1], 100u)};
+        MutArrayRef<f32> out_slices[2] = {MutArrayRef<f32>(out_buf[0], 100u), MutArrayRef<f32>(out_buf[1], 100u)};
 
         u32 tx = 1;
         u32 rx_expected = 1;
@@ -366,7 +415,7 @@ static void test_fixed_block_size_adapter() {
                 in_buf[1][i] = as<f32>(tx);
                 ++tx;
             }
-            CHECK(stream.dummy_process_block(in_ptrs, out_ptrs, 100).is_ok());
+            CHECK(stream.dummy_process_block(in_slices, out_slices, 100).is_ok());
             for (u32 i = 0; i < 100; ++i) {
                 if (!saw_signal) {
                     if (out_buf[0][i] != 0.0f) saw_signal = true;
@@ -441,8 +490,8 @@ static void test_stream_outlives_context() {
     CHECK(orphan.is_open());
     CHECK(orphan.start().is_ok());
     f32 out[2][128]{};
-    f32* out_ptrs[2] = {out[0], out[1]};
-    CHECK(orphan.dummy_process_block(nullptr, out_ptrs, 128).is_ok());
+    MutArrayRef<f32> out_slices[2] = {MutArrayRef<f32>(out[0], 128u), MutArrayRef<f32>(out[1], 128u)};
+    CHECK(orphan.dummy_process_block({}, out_slices, 128).is_ok());
     CHECK(out[0][0] == 0.25f && out[1][127] == 0.25f);
     CHECK(orphan.stop().is_ok());
     orphan.close();

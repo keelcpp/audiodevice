@@ -48,9 +48,10 @@ static DeviceInfo make_dummy_device(StringRef id,
     info.min_buffer_frames = 16;
     info.max_buffer_frames = 8192;
     info.preferred_buffer_frames = 256;
-    info.native_formats_mask = sample_format_bit(SampleFormat::I8) | sample_format_bit(SampleFormat::I16) |
-                               sample_format_bit(SampleFormat::I24) | sample_format_bit(SampleFormat::I32) |
-                               sample_format_bit(SampleFormat::F32) | sample_format_bit(SampleFormat::F64);
+    info.native_formats_mask = sample_format_bit(SampleFormat::U8) | sample_format_bit(SampleFormat::I8) |
+                               sample_format_bit(SampleFormat::I16) | sample_format_bit(SampleFormat::I24) |
+                               sample_format_bit(SampleFormat::I32) | sample_format_bit(SampleFormat::F32) |
+                               sample_format_bit(SampleFormat::F64);
 
     static constexpr u32 kRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
     for (u32 r : kRates) {
