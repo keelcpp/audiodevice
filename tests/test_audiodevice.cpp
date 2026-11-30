@@ -149,7 +149,7 @@ static void test_ring_buffer_spsc() {
         for (usize i = 0; i < inter_in.size(); ++i) inter_in[i] = as<f32>(i + 1u);
         CHECK(rb.write_interleaved(inter_in, 4u) == 4u);
         CHECK(rb.discard(1u) == 1u);
-        CHECK(rb.read_interleaved(inter_out, 3u) == 3u);
+        CHECK(rb.read_interleaved(3u, inter_out) == 3u);
         for (u32 f = 0; f < 3u; ++f) {
             for (u32 c = 0; c < kCh; ++c) {
                 CHECK(inter_out[f * kCh + c] == inter_in[(f + 1u) * kCh + c]);
@@ -193,7 +193,7 @@ static void test_ring_buffer_spsc() {
     u32 received = 0;
     while (received < kTotalFrames) {
         const u32 want = min(131u, kTotalFrames - received);
-        const u32 got = rb.read_planar(rx_slices, want);
+        const u32 got = rb.read_planar(want, rx_slices);
         if (got == 0) {
             thread_yield();
             continue;
@@ -299,7 +299,7 @@ static void test_dummy_multichannel_and_alignment() {
         out_slices[c] = MutArrayRef<f32>(out_row, 256u);
     }
 
-    CHECK(stream.dummy_process_block(in_slices, out_slices, 256, StreamStatus::InputOverflow).is_ok());
+    CHECK(stream.dummy_process_block(256, StreamStatus::InputOverflow, in_slices, out_slices).is_ok());
     CHECK(all_aligned);
     CHECK(scratch_ok);
     CHECK(denormal_flushed);
@@ -363,7 +363,7 @@ static void test_fixed_block_size_adapter() {
         MutArrayRef<f32> out_slices[2] = {MutArrayRef<f32>(out_buf[0], 100u), MutArrayRef<f32>(out_buf[1], 100u)};
         u32 verified = 0;
         for (u32 step = 0; step < 20; ++step) {
-            CHECK(stream.dummy_process_block({}, out_slices, 100).is_ok());
+            CHECK(stream.dummy_process_block(100, {}, out_slices).is_ok());
             for (u32 i = 0; i < 100; ++i) {
                 CHECK(out_buf[0][i] == as<f32>(verified));
                 CHECK(out_buf[1][i] == -as<f32>(verified));
@@ -415,7 +415,7 @@ static void test_fixed_block_size_adapter() {
                 in_buf[1][i] = as<f32>(tx);
                 ++tx;
             }
-            CHECK(stream.dummy_process_block(in_slices, out_slices, 100).is_ok());
+            CHECK(stream.dummy_process_block(100, in_slices, out_slices).is_ok());
             for (u32 i = 0; i < 100; ++i) {
                 if (!saw_signal) {
                     if (out_buf[0][i] != 0.0f) saw_signal = true;
@@ -491,7 +491,7 @@ static void test_stream_outlives_context() {
     CHECK(orphan.start().is_ok());
     f32 out[2][128]{};
     MutArrayRef<f32> out_slices[2] = {MutArrayRef<f32>(out[0], 128u), MutArrayRef<f32>(out[1], 128u)};
-    CHECK(orphan.dummy_process_block({}, out_slices, 128).is_ok());
+    CHECK(orphan.dummy_process_block(128, {}, out_slices).is_ok());
     CHECK(out[0][0] == 0.25f && out[1][127] == 0.25f);
     CHECK(orphan.stop().is_ok());
     orphan.close();

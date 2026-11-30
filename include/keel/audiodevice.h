@@ -166,6 +166,9 @@ struct ChannelInfo {
     bool is_input = false;
     String name;
 
+    ChannelInfo() noexcept = default;
+    explicit ChannelInfo(Allocator* alloc) noexcept : name(alloc) {}
+
     [[nodiscard]] ChannelInfo clone(Allocator* alloc = nullptr) const;
 };
 
@@ -193,6 +196,10 @@ struct DeviceInfo {
 
     Array<ChannelInfo> input_channel_info;
     Array<ChannelInfo> output_channel_info;
+
+    DeviceInfo() noexcept = default;
+    explicit DeviceInfo(Allocator* alloc) noexcept
+        : id(alloc), name(alloc), input_channel_info(alloc), output_channel_info(alloc) {}
 
     [[nodiscard]] bool supports_format(SampleFormat fmt) const noexcept {
         return (native_formats_mask & sample_format_bit(fmt)) != 0;
@@ -237,8 +244,22 @@ struct StreamConfig {
     usize scratch_arena_bytes = 0;
 
     StringRef stream_name = "keel_audiodevice";
-    Allocator* allocator = nullptr;
 };
+
+namespace detail {
+
+template <typename T>
+[[nodiscard]] constexpr bool matches_sample_format(SampleFormat fmt) noexcept {
+    if constexpr (IsSame<T, u8>) return fmt == SampleFormat::U8;
+    else if constexpr (IsSame<T, i8>) return fmt == SampleFormat::I8;
+    else if constexpr (IsSame<T, i16>) return fmt == SampleFormat::I16;
+    else if constexpr (IsSame<T, i32>) return fmt == SampleFormat::I32;
+    else if constexpr (IsSame<T, f32>) return fmt == SampleFormat::F32;
+    else if constexpr (IsSame<T, f64>) return fmt == SampleFormat::F64;
+    else return false;
+}
+
+} // namespace detail
 
 struct ProcessContext {
     u32 frame_count = 0;
@@ -259,7 +280,7 @@ struct ProcessContext {
     template <typename T>
     [[nodiscard]] ArrayRef<T> in_channel(u32 ch) const noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Planar);
-        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        KEEL_ASSERT(detail::matches_sample_format<T>(format));
         KEEL_ASSERT(m_input_planes != nullptr && ch < input_channels);
         return ArrayRef<T>(static_cast<const T*>(m_input_planes[ch]), as<usize>(frame_count));
     }
@@ -267,7 +288,7 @@ struct ProcessContext {
     template <typename T>
     [[nodiscard]] MutArrayRef<T> out_channel(u32 ch) noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Planar);
-        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        KEEL_ASSERT(detail::matches_sample_format<T>(format));
         KEEL_ASSERT(m_output_planes != nullptr && ch < output_channels);
         return MutArrayRef<T>(static_cast<T*>(m_output_planes[ch]), as<usize>(frame_count));
     }
@@ -289,7 +310,7 @@ struct ProcessContext {
     template <typename T>
     [[nodiscard]] ArrayRef<T> in_interleaved() const noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Interleaved);
-        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        KEEL_ASSERT(detail::matches_sample_format<T>(format));
         if (!m_input_interleaved || input_channels == 0 || frame_count == 0) return {};
         return ArrayRef<T>(static_cast<const T*>(m_input_interleaved),
                            as<usize>(frame_count) * as<usize>(input_channels));
@@ -298,7 +319,7 @@ struct ProcessContext {
     template <typename T>
     [[nodiscard]] MutArrayRef<T> out_interleaved() noexcept KEEL_LIFETIMEBOUND {
         KEEL_ASSERT(layout == ChannelLayout::Interleaved);
-        KEEL_ASSERT(sizeof(T) == sample_format_bytes(format));
+        KEEL_ASSERT(detail::matches_sample_format<T>(format));
         if (!m_output_interleaved || output_channels == 0 || frame_count == 0) return {};
         return MutArrayRef<T>(static_cast<T*>(m_output_interleaved),
                               as<usize>(frame_count) * as<usize>(output_channels));
@@ -364,8 +385,8 @@ public:
     [[nodiscard]] u32 write_interleaved(ArrayRef<f32> samples, u32 frames) noexcept;
 
     // Returns number of frames actually read (<= frames). Safe to call from single consumer thread.
-    [[nodiscard]] u32 read_planar(ArrayRef<MutArrayRef<f32>> channels, u32 frames) noexcept;
-    [[nodiscard]] u32 read_interleaved(MutArrayRef<f32> samples, u32 frames) noexcept;
+    [[nodiscard]] u32 read_planar(u32 frames, ArrayRef<MutArrayRef<f32>> out_channels) noexcept;
+    [[nodiscard]] u32 read_interleaved(u32 frames, MutArrayRef<f32> out_samples) noexcept;
 
     // Drops up to `frames` readable frames from the consumer side. Returns number dropped.
     [[nodiscard]] u32 discard(u32 frames) noexcept;
@@ -421,15 +442,24 @@ public:
     [[nodiscard]] StreamMetrics metrics() const noexcept;
     void reset_peak_cpu_load() noexcept;
 
-    void set_error_callback(StreamErrorCallback callback);
+    [[nodiscard]] Error set_error_callback(StreamErrorCallback callback);
 
     // Deterministic manual stepping for `Backend::Dummy` streams (returns NotSupported on other backends).
     // `injected_in` / `captured_out` are optional planar f32 slices of size [channels][frames].
     // If `frames == 0`, uses the stream's configured `buffer_frames`.
-    [[nodiscard]] Error dummy_process_block(ArrayRef<ArrayRef<f32>> injected_in = {},
-                                            ArrayRef<MutArrayRef<f32>> captured_out = {},
-                                            u32 frames = 0,
-                                            StreamStatus injected_status = StreamStatus::None) noexcept;
+    [[nodiscard]] Error dummy_process_block(u32 frames = 0,
+                                            StreamStatus injected_status = StreamStatus::None) noexcept {
+        return dummy_process_block(frames, injected_status, {}, {});
+    }
+    [[nodiscard]] Error dummy_process_block(u32 frames,
+                                            ArrayRef<ArrayRef<f32>> injected_in,
+                                            ArrayRef<MutArrayRef<f32>> captured_out = {}) noexcept {
+        return dummy_process_block(frames, StreamStatus::None, injected_in, captured_out);
+    }
+    [[nodiscard]] Error dummy_process_block(u32 frames,
+                                            StreamStatus injected_status,
+                                            ArrayRef<ArrayRef<f32>> injected_in,
+                                            ArrayRef<MutArrayRef<f32>> captured_out = {}) noexcept;
 
 private:
     friend class AudioContext;
@@ -464,7 +494,9 @@ public:
 
     [[nodiscard]] Error set_device_change_callback(DeviceChangeCallback callback);
 
-    [[nodiscard]] Result<AudioStream> open_stream(const StreamConfig& config, ProcessCallback callback);
+    [[nodiscard]] Result<AudioStream> open_stream(const StreamConfig& config,
+                                                  ProcessCallback callback,
+                                                  Allocator* alloc = nullptr);
 
     // Opens the hardware driver's native control panel (supported on ASIO; returns NotSupported elsewhere).
     [[nodiscard]] Error show_control_panel(StringRef device_id = {});

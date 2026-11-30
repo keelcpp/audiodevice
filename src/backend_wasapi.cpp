@@ -1210,7 +1210,7 @@ static void wasapi_render_loop(WasapiStream* s, bool duplex) noexcept {
                     in_slices[c] = MutArrayRef<f32>(s->duplex_in_planar.planes[c], frames_to_write);
                 }
                 const u32 got = s->duplex_ring.read_planar(
-                    ArrayRef<MutArrayRef<f32>>(in_slices.data(), s->rt->input_channels), frames_to_write);
+                    frames_to_write, ArrayRef<MutArrayRef<f32>>(in_slices.data(), s->rt->input_channels));
                 if (got < frames_to_write) {
                     status |= StreamStatus::ClockDrift;
                     for (u32 c = 0; c < s->rt->input_channels; ++c) {

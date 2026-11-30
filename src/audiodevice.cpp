@@ -283,7 +283,7 @@ bool StreamRuntime::prepare_buffers(u32 max_backend_frames) noexcept {
     if (scratch_arena_bytes > 0 && !scratch_arena) {
         void* mem = alloc->try_alloc_bytes(sizeof(Arena), alignof(Arena));
         if (!mem) return false;
-        scratch_arena = new (mem) Arena(scratch_arena_bytes);
+        scratch_arena = new (mem) Arena(scratch_arena_bytes, alloc);
     }
 
     reset_rt_state();
@@ -611,7 +611,7 @@ CallbackResult StreamRuntime::process_hardware_f64_planar(const f64* const* hw_i
 // ============================================================================
 
 ChannelInfo ChannelInfo::clone(Allocator* alloc) const {
-    ChannelInfo copy;
+    ChannelInfo copy(alloc);
     copy.index = index;
     copy.group = group;
     copy.is_input = is_input;
@@ -620,7 +620,7 @@ ChannelInfo ChannelInfo::clone(Allocator* alloc) const {
 }
 
 DeviceInfo DeviceInfo::clone(Allocator* alloc) const {
-    DeviceInfo copy;
+    DeviceInfo copy(alloc);
     copy.id = id.clone(alloc);
     copy.name = name.clone(alloc);
     copy.backend = backend;
@@ -1191,13 +1191,13 @@ u32 AudioRingBuffer::write_interleaved(ArrayRef<f32> samples, u32 frames) noexce
     return to_write;
 }
 
-u32 AudioRingBuffer::read_planar(ArrayRef<MutArrayRef<f32>> channels, u32 frames) noexcept {
+u32 AudioRingBuffer::read_planar(u32 frames, ArrayRef<MutArrayRef<f32>> out_channels) noexcept {
     if (!m_data || frames == 0) return 0;
-    if (!channels.empty()) {
-        if (channels.size() < m_channels) return 0;
+    if (!out_channels.empty()) {
+        if (out_channels.size() < m_channels) return 0;
         for (u32 c = 0; c < m_channels; ++c) {
-            if (!channels[c].empty()) {
-                frames = min(frames, as<u32>(channels[c].size()));
+            if (!out_channels[c].empty()) {
+                frames = min(frames, as<u32>(out_channels[c].size()));
             }
         }
         if (frames == 0) return 0;
@@ -1214,11 +1214,11 @@ u32 AudioRingBuffer::read_planar(ArrayRef<MutArrayRef<f32>> channels, u32 frames
     const u32 second = to_read - first;
 
     for (u32 c = 0; c < m_channels; ++c) {
-        if (channels.empty() || channels[c].empty()) continue;
+        if (out_channels.empty() || out_channels[c].empty()) continue;
         const f32* src = m_data + as<usize>(c) * as<usize>(m_capacity);
-        mem_copy(channels[c].data(), src + idx, as<usize>(first) * sizeof(f32));
+        mem_copy(out_channels[c].data(), src + idx, as<usize>(first) * sizeof(f32));
         if (second > 0) {
-            mem_copy(channels[c].data() + first, src, as<usize>(second) * sizeof(f32));
+            mem_copy(out_channels[c].data() + first, src, as<usize>(second) * sizeof(f32));
         }
     }
 
@@ -1226,10 +1226,10 @@ u32 AudioRingBuffer::read_planar(ArrayRef<MutArrayRef<f32>> channels, u32 frames
     return to_read;
 }
 
-u32 AudioRingBuffer::read_interleaved(MutArrayRef<f32> samples, u32 frames) noexcept {
+u32 AudioRingBuffer::read_interleaved(u32 frames, MutArrayRef<f32> out_samples) noexcept {
     if (!m_data || frames == 0 || m_channels == 0) return 0;
-    if (!samples.empty()) {
-        frames = min(frames, as<u32>(samples.size() / as<usize>(m_channels)));
+    if (!out_samples.empty()) {
+        frames = min(frames, as<u32>(out_samples.size() / as<usize>(m_channels)));
         if (frames == 0) return 0;
     }
 
@@ -1239,8 +1239,8 @@ u32 AudioRingBuffer::read_interleaved(MutArrayRef<f32> samples, u32 frames) noex
     const u32 to_read = min(frames, avail);
     if (to_read == 0) return 0;
 
-    if (!samples.empty()) {
-        f32* data = samples.data();
+    if (!out_samples.empty()) {
+        f32* data = out_samples.data();
         for (u32 f = 0; f < to_read; ++f) {
             const u32 idx = as<u32>(r + f) & m_mask;
             for (u32 c = 0; c < m_channels; ++c) {
@@ -1381,16 +1381,17 @@ void AudioStream::reset_peak_cpu_load() noexcept {
     }
 }
 
-void AudioStream::set_error_callback(StreamErrorCallback callback) {
-    if (!m_impl) return;
+Error AudioStream::set_error_callback(StreamErrorCallback callback) {
+    if (!m_impl) return Error(ErrorCode::InvalidArgument);
     LockGuard<Mutex> lock(m_impl->rt.error_cb_mutex);
     m_impl->rt.error_callback = move(callback);
+    return Error::ok();
 }
 
-Error AudioStream::dummy_process_block(ArrayRef<ArrayRef<f32>> injected_in,
-                                       ArrayRef<MutArrayRef<f32>> captured_out,
-                                       u32 frames,
-                                       StreamStatus injected_status) noexcept {
+Error AudioStream::dummy_process_block(u32 frames,
+                                       StreamStatus injected_status,
+                                       ArrayRef<ArrayRef<f32>> injected_in,
+                                       ArrayRef<MutArrayRef<f32>> captured_out) noexcept {
     if (!m_impl || !m_impl->ops || !m_impl->backend_stream) return Error(ErrorCode::InvalidArgument);
     if (!m_impl->ops->dummy_process_block) return Error(ErrorCode::NotSupported);
 
@@ -1516,7 +1517,8 @@ Result<AudioContext> AudioContext::create(Backend backend, Allocator* alloc) {
     Allocator* a = alloc ? alloc : default_allocator();
 
     if (backend == Backend::Auto) {
-        Array<Backend> order = available_backends(a);
+        ArenaTemp scratch = get_scratch(a);
+        Array<Backend> order = available_backends(scratch.allocator());
         for (usize i = 0; i < order.size(); ++i) {
             auto r = create(order[i], a);
             if (r.is_ok()) return r;
@@ -1607,7 +1609,7 @@ Error AudioContext::show_control_panel(StringRef device_id) {
     return m_impl->ops->show_control_panel(m_impl->backend_ctx, device_id);
 }
 
-Result<AudioStream> AudioContext::open_stream(const StreamConfig& config, ProcessCallback callback) {
+Result<AudioStream> AudioContext::open_stream(const StreamConfig& config, ProcessCallback callback, Allocator* alloc) {
     if (!m_impl || !m_impl->ops) return Error(ErrorCode::InvalidArgument);
     if (config.output.channels == 0 && config.input.channels == 0) {
         return Error(ErrorCode::InvalidArgument);
@@ -1619,7 +1621,7 @@ Result<AudioStream> AudioContext::open_stream(const StreamConfig& config, Proces
         return Error(ErrorCode::InvalidArgument);
     }
 
-    Allocator* a = config.allocator ? config.allocator : m_impl->alloc;
+    Allocator* a = alloc ? alloc : m_impl->alloc;
     void* mem = a->try_alloc_bytes(sizeof(AudioStream::Impl), alignof(AudioStream::Impl));
     if (!mem) return Error(ErrorCode::Overflow);
 
