@@ -1,4 +1,5 @@
 #include "audiodevice_internal.h"
+#include "keel/arena.h"
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
@@ -620,9 +621,10 @@ ChannelInfo ChannelInfo::clone(Allocator* alloc) const {
 }
 
 DeviceInfo DeviceInfo::clone(Allocator* alloc) const {
-    DeviceInfo copy(alloc);
-    copy.id = id.clone(alloc);
-    copy.name = name.clone(alloc);
+    Allocator* dst = alloc ? alloc : id.allocator();
+    DeviceInfo copy(dst);
+    copy.id = id.clone(dst);
+    copy.name = name.clone(dst);
     copy.backend = backend;
     copy.input_channels = input_channels;
     copy.output_channels = output_channels;
@@ -636,18 +638,17 @@ DeviceInfo DeviceInfo::clone(Allocator* alloc) const {
     copy.max_buffer_frames = max_buffer_frames;
     copy.preferred_buffer_frames = preferred_buffer_frames;
     copy.native_formats_mask = native_formats_mask;
+    copy.sample_rates.reserve(sample_rates.size());
     for (usize i = 0; i < sample_rates.size(); ++i) {
         copy.sample_rates.push_back(sample_rates[i]);
     }
-    copy.input_channel_info = Array<ChannelInfo>(alloc);
     copy.input_channel_info.reserve(input_channel_info.size());
     for (usize i = 0; i < input_channel_info.size(); ++i) {
-        copy.input_channel_info.push_back(input_channel_info[i].clone(alloc));
+        copy.input_channel_info.push_back(input_channel_info[i].clone(dst));
     }
-    copy.output_channel_info = Array<ChannelInfo>(alloc);
     copy.output_channel_info.reserve(output_channel_info.size());
     for (usize i = 0; i < output_channel_info.size(); ++i) {
-        copy.output_channel_info.push_back(output_channel_info[i].clone(alloc));
+        copy.output_channel_info.push_back(output_channel_info[i].clone(dst));
     }
     return copy;
 }
@@ -1552,46 +1553,55 @@ Result<Array<DeviceInfo>> AudioContext::enumerate_devices(Allocator* alloc) cons
 }
 
 Result<DeviceInfo> AudioContext::default_output_device(Allocator* alloc) const {
-    auto list_res = enumerate_devices(alloc);
+    if (!m_impl || !m_impl->ops) return Error(ErrorCode::InvalidArgument);
+    Allocator* dst = alloc ? alloc : (m_impl->alloc ? m_impl->alloc : default_allocator());
+    ArenaTemp scratch = get_scratch(dst);
+    auto list_res = enumerate_devices(scratch.allocator());
     if (list_res.is_err()) return list_res.error();
     auto& list = list_res.value();
     for (usize i = 0; i < list.size(); ++i) {
         if (list[i].is_default_output && list[i].output_channels > 0) {
-            return move(list[i]);
+            return list[i].clone(dst);
         }
     }
     for (usize i = 0; i < list.size(); ++i) {
         if (list[i].output_channels > 0) {
-            return move(list[i]);
+            return list[i].clone(dst);
         }
     }
     return Error(ErrorCode::NotFound);
 }
 
 Result<DeviceInfo> AudioContext::default_input_device(Allocator* alloc) const {
-    auto list_res = enumerate_devices(alloc);
+    if (!m_impl || !m_impl->ops) return Error(ErrorCode::InvalidArgument);
+    Allocator* dst = alloc ? alloc : (m_impl->alloc ? m_impl->alloc : default_allocator());
+    ArenaTemp scratch = get_scratch(dst);
+    auto list_res = enumerate_devices(scratch.allocator());
     if (list_res.is_err()) return list_res.error();
     auto& list = list_res.value();
     for (usize i = 0; i < list.size(); ++i) {
         if (list[i].is_default_input && list[i].input_channels > 0) {
-            return move(list[i]);
+            return list[i].clone(dst);
         }
     }
     for (usize i = 0; i < list.size(); ++i) {
         if (list[i].input_channels > 0) {
-            return move(list[i]);
+            return list[i].clone(dst);
         }
     }
     return Error(ErrorCode::NotFound);
 }
 
 Result<DeviceInfo> AudioContext::find_device(StringRef device_id, Allocator* alloc) const {
-    auto list_res = enumerate_devices(alloc);
+    if (!m_impl || !m_impl->ops) return Error(ErrorCode::InvalidArgument);
+    Allocator* dst = alloc ? alloc : (m_impl->alloc ? m_impl->alloc : default_allocator());
+    ArenaTemp scratch = get_scratch(dst);
+    auto list_res = enumerate_devices(scratch.allocator());
     if (list_res.is_err()) return list_res.error();
     auto& list = list_res.value();
     for (usize i = 0; i < list.size(); ++i) {
         if (list[i].id.as_ref() == device_id) {
-            return move(list[i]);
+            return list[i].clone(dst);
         }
     }
     return Error(ErrorCode::NotFound);

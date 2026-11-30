@@ -199,7 +199,7 @@ struct DeviceInfo {
 
     DeviceInfo() noexcept = default;
     explicit DeviceInfo(Allocator* alloc) noexcept
-        : id(alloc), name(alloc), input_channel_info(alloc), output_channel_info(alloc) {}
+        : id(alloc), name(alloc), sample_rates(alloc), input_channel_info(alloc), output_channel_info(alloc) {}
 
     [[nodiscard]] bool supports_format(SampleFormat fmt) const noexcept {
         return (native_formats_mask & sample_format_bit(fmt)) != 0;
