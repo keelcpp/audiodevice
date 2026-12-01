@@ -676,7 +676,7 @@ static void test_live_native_backends() {
 
 } // namespace
 
-int main() { // keel-lint: ignore
+int main() {
     test_sample_conversions();
     test_ring_buffer_spsc();
     test_dummy_multichannel_and_alignment();

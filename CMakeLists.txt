@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(keel_audiodevice VERSION 1.0.0 LANGUAGES CXX)
 
 option(KEEL_AUDIODEVICE_NO_EXCEPTIONS_RTTI "Compile keel_audiodevice without C++ exceptions and RTTI" OFF)
+option(KEEL_AUDIODEVICE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in keel_audiodevice" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_AUDIODEVICE_BUILD_TESTS "Build keel_audiodevice unit tests and header checks" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_AUDIODEVICE_ENABLE_ASIO "Enable optional Steinberg ASIO backend on Windows (requires external ASIO SDK)" OFF)
 set(KEEL_AUDIODEVICE_ASIO_SDK_DIR "" CACHE PATH "Path to external Steinberg ASIO SDK root directory")
@@ -27,7 +28,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        9e165f4b9004d8b46dd15a683b9b7d192bcc7843
+        GIT_TAG        befcdeb5e42861791535c3a22948cf14f3b50241
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -115,7 +116,6 @@ elseif(UNIX AND NOT APPLE)
 endif()
 
 if(MSVC)
-    target_compile_options(keel_audiodevice PRIVATE /W4 /utf-8)
     if(KEEL_AUDIODEVICE_NO_EXCEPTIONS_RTTI)
         string(REGEX REPLACE "/EH[a-z]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -123,7 +123,6 @@ if(MSVC)
         target_compile_definitions(keel_audiodevice PUBLIC _HAS_EXCEPTIONS=0)
     endif()
 else()
-    target_compile_options(keel_audiodevice PRIVATE -Wall -Wextra -Wpedantic)
     if(KEEL_AUDIODEVICE_NO_EXCEPTIONS_RTTI)
         target_compile_options(keel_audiodevice PUBLIC -fno-exceptions -fno-rtti)
     endif()
@@ -133,17 +132,20 @@ if(KEEL_AUDIODEVICE_BUILD_TESTS)
     enable_testing()
 endif()
 
-if(COMMAND keel_enforce_guidelines)
-    keel_enforce_guidelines(keel_audiodevice
-        SCOPE ALL
-        BAN_RAW_INTS ALL
-        BAN_RAW_FLOATS ALL
-        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        STANDALONE_HEADERS ${KEEL_AUDIODEVICE_BUILD_TESTS}
-        TEST_NAME test_guidelines_headers
-        WARNINGS OFF
-    )
-endif()
+keel_enforce_guidelines(keel_audiodevice
+    SCOPE ALL
+    BAN_STL ON
+    BAN_RAW_INTS ALL
+    BAN_RAW_FLOATS ALL
+    BAN_ARITHMETIC_STATIC_CAST ALL
+    ALLOW_STDEXCEPT OFF
+    HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    STANDALONE_HEADERS ${KEEL_AUDIODEVICE_BUILD_TESTS}
+    TEST_NAME test_guidelines_headers
+    WARNINGS ON
+    WARNINGS_AS_ERRORS ${KEEL_AUDIODEVICE_WARNINGS_AS_ERRORS}
+)
 
 include(CMakePackageConfigHelpers)
 install(TARGETS keel_audiodevice EXPORT keel_audiodeviceTargets
@@ -176,19 +178,16 @@ install(FILES
 if(KEEL_AUDIODEVICE_BUILD_TESTS)
     add_executable(test_audiodevice tests/test_audiodevice.cpp)
     target_link_libraries(test_audiodevice PRIVATE keel::audiodevice)
-    if(MSVC)
-        target_compile_options(test_audiodevice PRIVATE /W4 /utf-8)
-    else()
-        target_compile_options(test_audiodevice PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    if(COMMAND keel_enforce_guidelines)
-        keel_enforce_guidelines(test_audiodevice
-            SCOPE ALL
-            BAN_RAW_INTS ALL
-            BAN_RAW_FLOATS ALL
-            WARNINGS OFF
-        )
-    endif()
+    keel_enforce_guidelines(test_audiodevice
+        SCOPE ALL
+        BAN_STL ON
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_ARITHMETIC_STATIC_CAST ALL
+        ALLOW_STDEXCEPT OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${KEEL_AUDIODEVICE_WARNINGS_AS_ERRORS}
+    )
     if(EMSCRIPTEN)
         target_link_options(test_audiodevice PRIVATE "SHELL:-sINITIAL_MEMORY=33554432" "SHELL:-sSTACK_SIZE=262144")
     endif()

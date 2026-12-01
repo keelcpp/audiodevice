@@ -257,7 +257,7 @@ static void deinterleave_wasapi_to_planar(const u8* src,
             case WasapiSampleKind::I24Packed: {
                 u32 u = as<u32>(sp[0]) | (as<u32>(sp[1]) << 8u) | (as<u32>(sp[2]) << 16u);
                 if ((u & 0x00800000u) != 0) u |= 0xFF000000u;
-                val = as<f32>(static_cast<i32>(u)) * (1.0f / 8388608.0f);
+                val = as<f32>(as<i32>(u)) * (1.0f / 8388608.0f);
                 break;
             }
             case WasapiSampleKind::I24In32:
@@ -300,16 +300,16 @@ static void interleave_planar_to_wasapi(const f32* const* src_planes,
                 break;
             case WasapiSampleKind::I16: {
                 f64 scaled = is_nan(s) ? 0.0 : clamp(as<f64>(s) * 32768.0, -32768.0, 32767.0);
-                const i16 v = static_cast<i16>(round_i32(scaled));
+                const i16 v = as<i16>(round_i32(scaled));
                 mem_copy(dp, &v, sizeof(v));
                 break;
             }
             case WasapiSampleKind::I24Packed: {
                 f64 scaled = is_nan(s) ? 0.0 : clamp(as<f64>(s) * 8388608.0, -8388608.0, 8388607.0);
-                const u32 u = static_cast<u32>(round_i32(scaled));
-                dp[0] = static_cast<u8>(u & 0xFFu);
-                dp[1] = static_cast<u8>((u >> 8u) & 0xFFu);
-                dp[2] = static_cast<u8>((u >> 16u) & 0xFFu);
+                const u32 u = as<u32>(round_i32(scaled));
+                dp[0] = as<u8>(u & 0xFFu);
+                dp[1] = as<u8>((u >> 8u) & 0xFFu);
+                dp[2] = as<u8>((u >> 16u) & 0xFFu);
                 break;
             }
             case WasapiSampleKind::I24In32: {
@@ -320,7 +320,7 @@ static void interleave_planar_to_wasapi(const f32* const* src_planes,
             }
             case WasapiSampleKind::I32: {
                 f64 scaled = is_nan(s) ? 0.0 : clamp(as<f64>(s) * 2147483648.0, -2147483648.0, 2147483647.0);
-                const i32 v = static_cast<i32>(round_i64(scaled));
+                const i32 v = as<i32>(round_i64(scaled));
                 mem_copy(dp, &v, sizeof(v));
                 break;
             }

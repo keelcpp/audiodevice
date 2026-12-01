@@ -192,7 +192,7 @@ static u32 asio_sample_type_bit(ASIOSampleType t) noexcept {
 
 static inline i32 sign_extend_n(u32 raw, u32 bits) noexcept {
     const u32 shift = 32u - bits;
-    return static_cast<i32>(raw << shift) >> static_cast<i32>(shift);
+    return as<i32>(raw << shift) >> as<i32>(shift);
 }
 
 template <typename DstT>
@@ -261,7 +261,7 @@ static void asio_channel_to_float(const void* src, ASIOSampleType type, u32 fram
         for (u32 i = 0; i < frames; ++i) {
             u16 raw = 0;
             mem_copy(&raw, bytes + as<usize>(i) * 2u, 2);
-            const i16 v = static_cast<i16>(byteswap(raw));
+            const i16 v = as<i16>(byteswap(raw));
             dst[i] = as<DstT>(as<f64>(v) * (1.0 / 32768.0));
         }
         return;
@@ -278,7 +278,7 @@ static void asio_channel_to_float(const void* src, ASIOSampleType type, u32 fram
         for (u32 i = 0; i < frames; ++i) {
             u32 raw = 0;
             mem_copy(&raw, bytes + as<usize>(i) * 4u, 4);
-            const i32 v = static_cast<i32>(byteswap(raw));
+            const i32 v = as<i32>(byteswap(raw));
             dst[i] = as<DstT>(as<f64>(v) * (1.0 / 2147483648.0));
         }
         return;
@@ -354,18 +354,18 @@ static void float_to_asio_channel(const SrcT* src, u32 frames, void* dst, ASIOSa
         i16* p = static_cast<i16*>(dst);
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * 32768.0, -32768.0, 32767.0);
-            p[i] = static_cast<i16>(round_i32(s));
+            p[i] = as<i16>(round_i32(s));
         }
         return;
     }
     case ASIOSTInt24LSB: {
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * 8388608.0, -8388608.0, 8388607.0);
-            const u32 u = static_cast<u32>(round_i32(s));
+            const u32 u = as<u32>(round_i32(s));
             u8* d = bytes + as<usize>(i) * 3u;
-            d[0] = static_cast<u8>(u & 0xFFu);
-            d[1] = static_cast<u8>((u >> 8u) & 0xFFu);
-            d[2] = static_cast<u8>((u >> 16u) & 0xFFu);
+            d[0] = as<u8>(u & 0xFFu);
+            d[1] = as<u8>((u >> 8u) & 0xFFu);
+            d[2] = as<u8>((u >> 16u) & 0xFFu);
         }
         return;
     }
@@ -373,7 +373,7 @@ static void float_to_asio_channel(const SrcT* src, u32 frames, void* dst, ASIOSa
         i32* p = static_cast<i32*>(dst);
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * 2147483648.0, -2147483648.0, 2147483647.0);
-            p[i] = static_cast<i32>(round_i64(s));
+            p[i] = as<i32>(round_i64(s));
         }
         return;
     }
@@ -412,7 +412,7 @@ static void float_to_asio_channel(const SrcT* src, u32 frames, void* dst, ASIOSa
     case ASIOSTInt16MSB: {
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * 32768.0, -32768.0, 32767.0);
-            const u16 v = byteswap(static_cast<u16>(static_cast<i16>(round_i32(s))));
+            const u16 v = byteswap(as<u16>(as<i16>(round_i32(s))));
             mem_copy(bytes + as<usize>(i) * 2u, &v, 2);
         }
         return;
@@ -420,18 +420,18 @@ static void float_to_asio_channel(const SrcT* src, u32 frames, void* dst, ASIOSa
     case ASIOSTInt24MSB: {
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * 8388608.0, -8388608.0, 8388607.0);
-            const u32 u = static_cast<u32>(round_i32(s));
+            const u32 u = as<u32>(round_i32(s));
             u8* d = bytes + as<usize>(i) * 3u;
-            d[0] = static_cast<u8>((u >> 16u) & 0xFFu);
-            d[1] = static_cast<u8>((u >> 8u) & 0xFFu);
-            d[2] = static_cast<u8>(u & 0xFFu);
+            d[0] = as<u8>((u >> 16u) & 0xFFu);
+            d[1] = as<u8>((u >> 8u) & 0xFFu);
+            d[2] = as<u8>(u & 0xFFu);
         }
         return;
     }
     case ASIOSTInt32MSB: {
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * 2147483648.0, -2147483648.0, 2147483647.0);
-            const u32 v = byteswap(static_cast<u32>(static_cast<i32>(round_i64(s))));
+            const u32 v = byteswap(as<u32>(as<i32>(round_i64(s))));
             mem_copy(bytes + as<usize>(i) * 4u, &v, 4);
         }
         return;
@@ -448,7 +448,7 @@ static void float_to_asio_channel(const SrcT* src, u32 frames, void* dst, ASIOSa
         const f64 hi = scale - 1.0;
         for (u32 i = 0; i < frames; ++i) {
             const f64 s = is_nan(src[i]) ? 0.0 : clamp(as<f64>(src[i]) * scale, lo, hi);
-            const u32 v = byteswap(static_cast<u32>(round_i32(s)));
+            const u32 v = byteswap(as<u32>(round_i32(s)));
             mem_copy(bytes + as<usize>(i) * 4u, &v, 4);
         }
         return;

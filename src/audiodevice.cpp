@@ -71,7 +71,7 @@ static inline f64 read_sample_as_f64(const u8* ptr, SampleFormat fmt) noexcept {
     case SampleFormat::U8:
         return (as<f64>(ptr[0]) - 128.0) * (1.0 / 128.0);
     case SampleFormat::I8: {
-        const i8 v = static_cast<i8>(ptr[0]);
+        const i8 v = as<i8>(ptr[0]);
         return as<f64>(v) * (1.0 / 128.0);
     }
     case SampleFormat::I16: {
@@ -85,7 +85,7 @@ static inline f64 read_sample_as_f64(const u8* ptr, SampleFormat fmt) noexcept {
         const u32 b2 = as<u32>(ptr[2]);
         u32 u = b0 | (b1 << 8u) | (b2 << 16u);
         if ((u & 0x00800000u) != 0) u |= 0xFF000000u;
-        const i32 v = static_cast<i32>(u);
+        const i32 v = as<i32>(u);
         return as<f64>(v) * (1.0 / 8388608.0);
     }
     case SampleFormat::I32: {
@@ -111,31 +111,31 @@ static inline void write_sample_from_f64(u8* ptr, SampleFormat fmt, f64 sample) 
     switch (fmt) {
     case SampleFormat::U8: {
         const i32 q = clamp_i32_from_f64(sample * 128.0 + 128.0, 0.0, 255.0);
-        ptr[0] = static_cast<u8>(q);
+        ptr[0] = as<u8>(q);
         return;
     }
     case SampleFormat::I8: {
         const i32 q = clamp_i32_from_f64(sample * 128.0, -128.0, 127.0);
-        ptr[0] = static_cast<u8>(static_cast<i8>(q));
+        ptr[0] = as<u8>(as<i8>(q));
         return;
     }
     case SampleFormat::I16: {
         const i32 q = clamp_i32_from_f64(sample * 32768.0, -32768.0, 32767.0);
-        const i16 v = static_cast<i16>(q);
+        const i16 v = as<i16>(q);
         mem_copy(ptr, &v, sizeof(v));
         return;
     }
     case SampleFormat::I24: {
         const i32 q = clamp_i32_from_f64(sample * 8388608.0, -8388608.0, 8388607.0);
-        const u32 u = static_cast<u32>(q);
-        ptr[0] = static_cast<u8>(u & 0xFFu);
-        ptr[1] = static_cast<u8>((u >> 8u) & 0xFFu);
-        ptr[2] = static_cast<u8>((u >> 16u) & 0xFFu);
+        const u32 u = as<u32>(q);
+        ptr[0] = as<u8>(u & 0xFFu);
+        ptr[1] = as<u8>((u >> 8u) & 0xFFu);
+        ptr[2] = as<u8>((u >> 16u) & 0xFFu);
         return;
     }
     case SampleFormat::I32: {
         const i64 q = clamp_i64_from_f64(sample * 2147483648.0, -2147483648.0, 2147483647.0);
-        const i32 v = static_cast<i32>(q);
+        const i32 v = as<i32>(q);
         mem_copy(ptr, &v, sizeof(v));
         return;
     }

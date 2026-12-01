@@ -6,10 +6,10 @@
 #include "keel/format.h"
 #include "keel/thread.h"
 
-#include <errno.h>
+#include <errno.h> // keel-lint: ignore
 #include <pthread.h>
 #include <sched.h>
-#include <stdlib.h>
+#include <stdlib.h> // keel-lint: ignore
 
 namespace keel::audiodevice::detail {
 
@@ -279,9 +279,9 @@ static Result<Array<DeviceInfo>> alsa_enumerate_devices(void* raw_ctx, Allocator
                     }
                 }
 
-                if (name) free(name);
-                if (desc) free(desc);
-                if (ioid) free(ioid);
+                if (name) free(name); // keel-lint: ignore
+                if (desc) free(desc); // keel-lint: ignore
+                if (ioid) free(ioid); // keel-lint: ignore
             }
             ctx->api.device_name_free_hint(hints);
         }
