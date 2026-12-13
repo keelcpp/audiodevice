@@ -717,7 +717,7 @@ static Error open_wasapi_endpoint(IMMDeviceEnumerator* enumerator,
 
         if (!parse_wave_format(chosen_fmt, ep.format)) {
             chosen_fmt = &custom_fmt.Format;
-            (void)parse_wave_format(chosen_fmt, ep.format);
+            keel::discard(parse_wave_format(chosen_fmt, ep.format));
         }
 
         bool initialized = false;
@@ -755,7 +755,7 @@ static Error open_wasapi_endpoint(IMMDeviceEnumerator* enumerator,
 
             REFERENCE_TIME def_rt = 0;
             REFERENCE_TIME min_rt = 0;
-            (void)ep.client->GetDevicePeriod(&def_rt, &min_rt);
+            keel::discard(ep.client->GetDevicePeriod(&def_rt, &min_rt));
             REFERENCE_TIME req_rt =
                 static_cast<REFERENCE_TIME>((as<u64>(requested_frames) * kRefTimesPerSec) / as<u64>(requested_rate));
             if (ep.is_loopback && req_rt < def_rt * 2) {
@@ -816,11 +816,11 @@ static Error open_wasapi_endpoint(IMMDeviceEnumerator* enumerator,
             return Error(ErrorCode::NotSupported);
         }
 
-        (void)parse_wave_format(&chosen.Format, ep.format);
+        keel::discard(parse_wave_format(&chosen.Format, ep.format));
 
         REFERENCE_TIME def_rt = 0;
         REFERENCE_TIME min_rt = 0;
-        (void)ep.client->GetDevicePeriod(&def_rt, &min_rt);
+        keel::discard(ep.client->GetDevicePeriod(&def_rt, &min_rt));
         REFERENCE_TIME period_rt =
             static_cast<REFERENCE_TIME>((as<u64>(requested_frames) * kRefTimesPerSec) / as<u64>(requested_rate));
         if (period_rt < min_rt) period_rt = min_rt;
@@ -1249,7 +1249,7 @@ static Error wasapi_start_stream(void* raw_stream) {
 
     // Pre-fill initial render buffer with silence so event-driven Start() triggers cleanly.
     if (has_out) {
-        (void)s->out_ep.client->Reset();
+        keel::discard(s->out_ep.client->Reset());
         BYTE* init_buf = nullptr;
         if (SUCCEEDED(s->out_ep.render_client->GetBuffer(static_cast<UINT32>(s->out_ep.hw_buffer_frames), // keel-lint: ignore
                                                          &init_buf)) &&
@@ -1260,7 +1260,7 @@ static Error wasapi_start_stream(void* raw_stream) {
         }
     }
     if (has_in) {
-        (void)s->in_ep.client->Reset();
+        keel::discard(s->in_ep.client->Reset());
     }
 
     s->rt->state.store(StreamState::Running, MemoryOrder::Release);
@@ -1273,7 +1273,7 @@ static Error wasapi_start_stream(void* raw_stream) {
         }
         auto th = Thread::spawn([s, duplex]() { wasapi_capture_loop(s, duplex); }, "keel_wasapi_in", s->alloc);
         if (th.is_err()) {
-            (void)s->in_ep.client->Stop();
+            keel::discard(s->in_ep.client->Stop());
             s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
             return th.error();
         }
@@ -1285,16 +1285,16 @@ static Error wasapi_start_stream(void* raw_stream) {
         if (FAILED(hr)) {
             s->stop_flag.store(true, MemoryOrder::Release);
             if (s->capture_thread.joinable()) s->capture_thread.join();
-            if (has_in) (void)s->in_ep.client->Stop();
+            if (has_in) keel::discard(s->in_ep.client->Stop());
             s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
             return hresult_to_error(hr);
         }
         auto th = Thread::spawn([s, duplex]() { wasapi_render_loop(s, duplex); }, "keel_wasapi_out", s->alloc);
         if (th.is_err()) {
             s->stop_flag.store(true, MemoryOrder::Release);
-            (void)s->out_ep.client->Stop();
+            keel::discard(s->out_ep.client->Stop());
             if (s->capture_thread.joinable()) s->capture_thread.join();
-            if (has_in) (void)s->in_ep.client->Stop();
+            if (has_in) keel::discard(s->in_ep.client->Stop());
             s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
             return th.error();
         }
@@ -1315,8 +1315,8 @@ static Error wasapi_stop_stream(void* raw_stream) {
     if (s->render_thread.joinable()) s->render_thread.join();
     if (s->capture_thread.joinable()) s->capture_thread.join();
 
-    if (s->out_ep.client) (void)s->out_ep.client->Stop();
-    if (s->in_ep.client) (void)s->in_ep.client->Stop();
+    if (s->out_ep.client) keel::discard(s->out_ep.client->Stop());
+    if (s->in_ep.client) keel::discard(s->in_ep.client->Stop());
 
     s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
     return Error::ok();
@@ -1325,7 +1325,7 @@ static Error wasapi_stop_stream(void* raw_stream) {
 static void wasapi_close_stream(void* raw_stream, Allocator* alloc) {
     if (!raw_stream) return;
     WasapiStream* s = static_cast<WasapiStream*>(raw_stream);
-    (void)wasapi_stop_stream(s);
+    keel::discard(wasapi_stop_stream(s));
     s->out_ep.release();
     s->in_ep.release();
     s->~WasapiStream();

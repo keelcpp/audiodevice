@@ -323,7 +323,7 @@ static Error jack_start_stream(void* raw_stream) {
                 for (u32 c = 0; c < s->rt->input_channels; ++c) {
                     const u32 phys = s->rt->input_first_channel + c;
                     if (phys < avail) {
-                        (void)s->api.connect(s->client, cap_ports[phys], s->api.port_name(s->in_ports[c]));
+                        keel::discard(s->api.connect(s->client, cap_ports[phys], s->api.port_name(s->in_ports[c])));
                     }
                 }
                 s->api.jack_free(cap_ports);
@@ -340,7 +340,7 @@ static Error jack_start_stream(void* raw_stream) {
                 for (u32 c = 0; c < s->rt->output_channels; ++c) {
                     const u32 phys = s->rt->output_first_channel + c;
                     if (phys < avail) {
-                        (void)s->api.connect(s->client, s->api.port_name(s->out_ports[c]), play_ports[phys]);
+                        keel::discard(s->api.connect(s->client, s->api.port_name(s->out_ports[c]), play_ports[phys]));
                     }
                 }
                 s->api.jack_free(play_ports);
@@ -355,7 +355,7 @@ static Error jack_stop_stream(void* raw_stream) {
     JackStream* s = static_cast<JackStream*>(raw_stream);
     s->rt->state.store(StreamState::Stopping, MemoryOrder::Release);
     if (s->active) {
-        (void)s->api.deactivate(s->client);
+        keel::discard(s->api.deactivate(s->client));
         s->active = false;
     }
     s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
@@ -365,7 +365,7 @@ static Error jack_stop_stream(void* raw_stream) {
 static void jack_close_stream(void* raw_stream, Allocator* alloc) {
     if (!raw_stream) return;
     JackStream* s = static_cast<JackStream*>(raw_stream);
-    (void)jack_stop_stream(s);
+    keel::discard(jack_stop_stream(s));
     if (s->client) {
         s->api.client_close(s->client);
         s->client = nullptr;

@@ -243,7 +243,7 @@ static Error dummy_stop_stream(void* raw_stream) {
 static void dummy_close_stream(void* raw_stream, Allocator* alloc) {
     if (!raw_stream) return;
     DummyStream* s = static_cast<DummyStream*>(raw_stream);
-    (void)dummy_stop_stream(s);
+    keel::discard(dummy_stop_stream(s));
     s->~DummyStream();
     alloc->free_bytes(s, sizeof(DummyStream), alignof(DummyStream));
 }

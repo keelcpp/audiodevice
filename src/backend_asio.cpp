@@ -1037,7 +1037,7 @@ static Error asio_stop_stream(void* raw_stream) {
     AsioStream* s = static_cast<AsioStream*>(raw_stream);
     if (!s || !s->driver) return Error(ErrorCode::InvalidArgument);
     s->rt->state.store(StreamState::Stopping, MemoryOrder::Release);
-    (void)s->driver->stop();
+    keel::discard(s->driver->stop());
     s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
     return Error::ok();
 }
@@ -1048,9 +1048,9 @@ static void asio_close_stream(void* raw_stream, Allocator* alloc) {
     AsioStream* s = static_cast<AsioStream*>(raw_stream);
     if (s->driver) {
         s->rt->state.store(StreamState::Stopping, MemoryOrder::Release);
-        (void)s->driver->stop();
+        keel::discard(s->driver->stop());
         if (s->buffers_created) {
-            (void)s->driver->disposeBuffers();
+            keel::discard(s->driver->disposeBuffers());
             s->buffers_created = false;
         }
         if (g_active_asio_stream.load(MemoryOrder::Acquire) == s) {

@@ -519,7 +519,7 @@ CallbackResult StreamRuntime::process_hardware_planar_t(const SampleT* const* hw
         }
         StreamStatus blk_status = status;
         while (i_fifo.size() >= B) {
-            (void)i_fifo.pop(st_in.planes, B);
+            keel::discard(i_fifo.pop(st_in.planes, B));
             final_res = invoke_user_block_t(st_in.planes, static_cast<SampleT* const*>(nullptr), B, blk_status,
                                             timestamp_ns);
             blk_status = StreamStatus::None;
@@ -534,7 +534,7 @@ CallbackResult StreamRuntime::process_hardware_planar_t(const SampleT* const* hw
             final_res = invoke_user_block_t(static_cast<const SampleT* const*>(nullptr), st_out.planes, B, blk_status,
                                             timestamp_ns);
             blk_status = StreamStatus::None;
-            (void)o_fifo.push(st_out.planes, B);
+            keel::discard(o_fifo.push(st_out.planes, B));
             if (final_res != CallbackResult::Continue) break;
         }
         const u32 popped = o_fifo.pop(hw_out, hw_frames);
@@ -555,10 +555,10 @@ CallbackResult StreamRuntime::process_hardware_planar_t(const SampleT* const* hw
 
     StreamStatus blk_status = status;
     while (i_fifo.size() >= B) {
-        (void)i_fifo.pop(st_in.planes, B);
+        keel::discard(i_fifo.pop(st_in.planes, B));
         final_res = invoke_user_block_t(st_in.planes, st_out.planes, B, blk_status, timestamp_ns);
         blk_status = StreamStatus::None;
-        (void)o_fifo.push(st_out.planes, B);
+        keel::discard(o_fifo.push(st_out.planes, B));
         if (final_res != CallbackResult::Continue) break;
     }
 
@@ -1327,7 +1327,7 @@ void AudioStream::close() noexcept {
     if (!m_impl) return;
     if (m_impl->ops && m_impl->backend_stream) {
         if (m_impl->rt.state.load(MemoryOrder::Acquire) == StreamState::Running) {
-            (void)m_impl->ops->abort_stream(m_impl->backend_stream);
+            keel::discard(m_impl->ops->abort_stream(m_impl->backend_stream));
         }
         m_impl->ops->close_stream(m_impl->backend_stream, m_impl->alloc);
         m_impl->backend_stream = nullptr;

@@ -246,7 +246,7 @@ static Result<Array<DeviceInfo>> alsa_enumerate_devices(void* raw_ctx, Allocator
     AlsaContext* ctx = static_cast<AlsaContext*>(raw_ctx);
     Array<DeviceInfo> out(alloc);
     if (ctx->api.lib_error_set_handler) {
-        (void)ctx->api.lib_error_set_handler(&alsa_silent_error_handler);
+        keel::discard(ctx->api.lib_error_set_handler(&alsa_silent_error_handler));
     }
 
     if (ctx->api.device_name_hint && ctx->api.device_name_get_hint && ctx->api.device_name_free_hint) {
@@ -388,7 +388,7 @@ static Error open_alsa_endpoint(AlsaApi& api,
             ep.period_frames = as<u32>(period);
         }
         unsigned int periods = 2; // keel-lint: ignore
-        (void)api.hw_params_set_periods_near(ep.handle, params, &periods, &pdir);
+        keel::discard(api.hw_params_set_periods_near(ep.handle, params, &periods, &pdir));
     }
 
     if (err.is_ok() && api.hw_params(ep.handle, params) < 0) {
@@ -501,7 +501,7 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
     if (s->rt->minimize_latency) {
         sched_param sp{};
         sp.sched_priority = 50;
-        (void)pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+        keel::discard(pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp));
     }
 
     AlsaApi& api = s->api;
@@ -512,14 +512,14 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
         mem_zero(s->out_ep.io_buf, s->out_ep.io_buf_bytes);
         for (u32 p = 0; p < 2u; ++p) {
             if (s->out_ep.non_interleaved) {
-                (void)api.pcm_writen(s->out_ep.handle, s->out_ep.plane_ptrs, s->out_ep.period_frames);
+                keel::discard(api.pcm_writen(s->out_ep.handle, s->out_ep.plane_ptrs, s->out_ep.period_frames));
             } else {
-                (void)api.pcm_writei(s->out_ep.handle, s->out_ep.io_buf, s->out_ep.period_frames);
+                keel::discard(api.pcm_writei(s->out_ep.handle, s->out_ep.io_buf, s->out_ep.period_frames));
             }
         }
     }
     if (s->in_ep.handle && !s->linked && api.pcm_start) {
-        (void)api.pcm_start(s->in_ep.handle);
+        keel::discard(api.pcm_start(s->in_ep.handle));
     }
 
     while (!s->stop_flag.load(MemoryOrder::Acquire)) {
@@ -532,8 +532,8 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
                                               : api.pcm_readi(s->in_ep.handle, s->in_ep.io_buf, frames);
             if (got < 0) {
                 if (got == -EPIPE) status |= StreamStatus::InputOverflow;
-                if (api.pcm_recover) (void)api.pcm_recover(s->in_ep.handle, static_cast<int>(got), 1); // keel-lint: ignore
-                else (void)api.pcm_prepare(s->in_ep.handle);
+                if (api.pcm_recover) keel::discard(api.pcm_recover(s->in_ep.handle, static_cast<int>(got), 1)); // keel-lint: ignore
+                else keel::discard(api.pcm_prepare(s->in_ep.handle));
                 s->in_planar.clear();
             } else {
                 const u32 n = min(as<u32>(got), frames);
@@ -588,8 +588,8 @@ static void alsa_worker_loop(AlsaStream* s) noexcept {
                                               : api.pcm_writei(s->out_ep.handle, s->out_ep.io_buf, frames);
             if (put < 0) {
                 if (put == -EPIPE) s->rt->output_underflows.fetch_add(1, MemoryOrder::Relaxed);
-                if (api.pcm_recover) (void)api.pcm_recover(s->out_ep.handle, static_cast<int>(put), 1); // keel-lint: ignore
-                else (void)api.pcm_prepare(s->out_ep.handle);
+                if (api.pcm_recover) keel::discard(api.pcm_recover(s->out_ep.handle, static_cast<int>(put), 1)); // keel-lint: ignore
+                else keel::discard(api.pcm_prepare(s->out_ep.handle));
             }
         }
 
@@ -605,8 +605,8 @@ static Error alsa_start_stream(void* raw_stream) {
     AlsaStream* s = static_cast<AlsaStream*>(raw_stream);
     s->rt->reset_rt_state();
     s->stop_flag.store(false, MemoryOrder::Release);
-    if (s->out_ep.handle) (void)s->api.pcm_prepare(s->out_ep.handle);
-    if (s->in_ep.handle) (void)s->api.pcm_prepare(s->in_ep.handle);
+    if (s->out_ep.handle) keel::discard(s->api.pcm_prepare(s->out_ep.handle));
+    if (s->in_ep.handle) keel::discard(s->api.pcm_prepare(s->in_ep.handle));
     s->rt->state.store(StreamState::Running, MemoryOrder::Release);
 
     auto th = Thread::spawn([s]() { alsa_worker_loop(s); }, "keel_alsa", s->alloc);
@@ -624,10 +624,10 @@ static Error alsa_stop_stream(void* raw_stream) {
     s->stop_flag.store(true, MemoryOrder::Release);
     if (s->worker.joinable()) s->worker.join();
     if (s->out_ep.handle) {
-        if (s->api.pcm_drain) (void)s->api.pcm_drain(s->out_ep.handle);
-        else (void)s->api.pcm_drop(s->out_ep.handle);
+        if (s->api.pcm_drain) keel::discard(s->api.pcm_drain(s->out_ep.handle));
+        else keel::discard(s->api.pcm_drop(s->out_ep.handle));
     }
-    if (s->in_ep.handle) (void)s->api.pcm_drop(s->in_ep.handle);
+    if (s->in_ep.handle) keel::discard(s->api.pcm_drop(s->in_ep.handle));
     s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
     return Error::ok();
 }
@@ -637,8 +637,8 @@ static Error alsa_abort_stream(void* raw_stream) {
     s->rt->state.store(StreamState::Stopping, MemoryOrder::Release);
     s->stop_flag.store(true, MemoryOrder::Release);
     if (s->worker.joinable()) s->worker.join();
-    if (s->out_ep.handle) (void)s->api.pcm_drop(s->out_ep.handle);
-    if (s->in_ep.handle) (void)s->api.pcm_drop(s->in_ep.handle);
+    if (s->out_ep.handle) keel::discard(s->api.pcm_drop(s->out_ep.handle));
+    if (s->in_ep.handle) keel::discard(s->api.pcm_drop(s->in_ep.handle));
     s->rt->state.store(StreamState::Stopped, MemoryOrder::Release);
     return Error::ok();
 }
@@ -646,7 +646,7 @@ static Error alsa_abort_stream(void* raw_stream) {
 static void alsa_close_stream(void* raw_stream, Allocator* alloc) {
     if (!raw_stream) return;
     AlsaStream* s = static_cast<AlsaStream*>(raw_stream);
-    (void)alsa_abort_stream(s);
+    keel::discard(alsa_abort_stream(s));
     close_alsa_endpoint(s->api, s->out_ep, alloc);
     close_alsa_endpoint(s->api, s->in_ep, alloc);
     s->~AlsaStream();
