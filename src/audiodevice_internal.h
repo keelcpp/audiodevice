@@ -262,6 +262,7 @@ struct StreamRuntime {
     bool fixed_block_size = true;
     bool minimize_latency = true;
     bool flush_denormals = true;
+    bool detect_rt_allocations = true;
     bool input_loopback = false;
     bool dummy_realtime_thread = false;
     bool high_precision_path = false; // True when format is F64 or I32 (uses f64 internal pipeline)
@@ -276,6 +277,7 @@ struct StreamRuntime {
     Atomic<u64> input_overflows{0};
     Atomic<u64> output_underflows{0};
     Atomic<u64> clock_drifts{0};
+    Atomic<u64> rt_alloc_violations{0};
     Atomic<u64> cpu_load_bits{0};
     Atomic<u64> peak_cpu_load_bits{0};
     Atomic<u32> input_latency_frames{0};

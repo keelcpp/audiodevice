@@ -1,5 +1,6 @@
 #include "audiodevice_internal.h"
 #include "keel/arena.h"
+#include "keel/memory_diag.h"
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
@@ -285,6 +286,12 @@ bool StreamRuntime::prepare_buffers(u32 max_backend_frames) noexcept {
         void* mem = alloc->try_alloc_bytes(sizeof(Arena), alignof(Arena));
         if (!mem) return false;
         scratch_arena = new (mem) Arena(scratch_arena_bytes, alloc);
+        if (void* warm = scratch_arena->try_alloc(scratch_arena_bytes, kSimdAlign)) {
+            mem_zero(warm, scratch_arena_bytes);
+            scratch_arena->reset();
+        } else {
+            return false;
+        }
     }
 
     reset_rt_state();
@@ -302,6 +309,7 @@ void StreamRuntime::reset_rt_state() noexcept {
     input_overflows.store(0, MemoryOrder::Relaxed);
     output_underflows.store(0, MemoryOrder::Relaxed);
     clock_drifts.store(0, MemoryOrder::Relaxed);
+    rt_alloc_violations.store(0, MemoryOrder::Relaxed);
     cpu_load_bits.store(0, MemoryOrder::Relaxed);
     peak_cpu_load_bits.store(0, MemoryOrder::Relaxed);
 }
@@ -421,7 +429,12 @@ CallbackResult StreamRuntime::invoke_user_block_t(const SampleT* const* in_sampl
 
     CallbackResult res = CallbackResult::Continue;
     if (callback) {
+        NoAllocScope rt_no_alloc(detect_rt_allocations);
         res = callback(ctx);
+        const u32 alloc_viols = rt_no_alloc.violations();
+        if (alloc_viols > 0u) [[unlikely]] {
+            rt_alloc_violations.fetch_add(as<u64>(alloc_viols), MemoryOrder::Relaxed);
+        }
     }
 
     if (output_channels > 0 && !out_direct) {
@@ -1368,6 +1381,7 @@ StreamMetrics AudioStream::metrics() const noexcept {
     m.input_overflows = rt.input_overflows.load(MemoryOrder::Relaxed);
     m.output_underflows = rt.output_underflows.load(MemoryOrder::Relaxed);
     m.clock_drifts = rt.clock_drifts.load(MemoryOrder::Relaxed);
+    m.rt_alloc_violations = rt.rt_alloc_violations.load(MemoryOrder::Relaxed);
     m.cpu_load = detail::bits_to_f64(rt.cpu_load_bits.load(MemoryOrder::Relaxed));
     m.peak_cpu_load = detail::bits_to_f64(rt.peak_cpu_load_bits.load(MemoryOrder::Relaxed));
     m.stream_time_sec = (rt.sample_rate > 0) ? (as<f64>(m.frames_processed) / as<f64>(rt.sample_rate)) : 0.0;
@@ -1654,6 +1668,7 @@ Result<AudioStream> AudioContext::open_stream(const StreamConfig& config, Proces
     rt.fixed_block_size = config.fixed_block_size;
     rt.minimize_latency = config.minimize_latency;
     rt.flush_denormals = config.flush_denormals;
+    rt.detect_rt_allocations = config.detect_rt_allocations;
     rt.input_loopback = config.input.loopback;
     rt.dummy_realtime_thread = config.dummy_realtime_thread;
     rt.scratch_arena_bytes = config.scratch_arena_bytes;

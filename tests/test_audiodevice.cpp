@@ -2,6 +2,7 @@
 
 #include "keel/format.h"
 #include "keel/math.h"
+#include "keel/memory_diag.h"
 #include "keel/static_array.h"
 #include "keel/thread.h"
 #include "keel/time.h"
@@ -674,6 +675,85 @@ static void test_live_native_backends() {
     }
 }
 
+static void test_rt_no_alloc_and_prewarmed_scratch() {
+    auto ctx_res = AudioContext::create(Backend::Dummy);
+    CHECK(ctx_res.is_ok());
+    AudioContext ctx = move(ctx_res.value());
+
+    // 1. Pre-warmed scratch arena inside RT callback triggers 0 NoAllocScope violations
+    {
+        StreamConfig cfg{};
+        cfg.sample_rate = 48000;
+        cfg.buffer_frames = 256;
+        cfg.output.channels = 2;
+        cfg.scratch_arena_bytes = 16384;
+
+        auto s_res = ctx.open_stream(cfg, [](ProcessContext& pc) -> CallbackResult {
+            if (!pc.scratch) return CallbackResult::Abort;
+            MutArrayRef<f32> tmp = pc.scratch->alloc_slice<f32>(pc.frame_count);
+            if (tmp.size() != pc.frame_count) return CallbackResult::Abort;
+            tmp[0] = 0.5f;
+            return CallbackResult::Continue;
+        });
+        CHECK(s_res.is_ok());
+        AudioStream stream = move(s_res.value());
+        CHECK(stream.start().is_ok());
+        for (u32 b = 0; b < 3u; ++b) {
+            CHECK(stream.dummy_process_block().is_ok());
+        }
+        CHECK(stream.metrics().rt_alloc_violations == 0ULL);
+    }
+
+    // 2. Accidental heap allocation on the RT callback is caught via NoAllocScope and recorded in StreamMetrics
+    {
+        struct CaptureCtx {
+            u32 count = 0;
+            MemoryViolationKind last_kind = MemoryViolationKind::MemoryLeak;
+        };
+        CaptureCtx cap{};
+        const auto handler = [](const MemoryViolation& v, void* ud) noexcept -> bool {
+            auto* c = static_cast<CaptureCtx*>(ud);
+            ++c->count;
+            c->last_kind = v.kind;
+            return true;
+        };
+        set_memory_violation_handler(handler, &cap);
+
+        StreamConfig cfg{};
+        cfg.sample_rate = 48000;
+        cfg.buffer_frames = 128;
+        cfg.output.channels = 1;
+        auto s_res = ctx.open_stream(cfg, [](ProcessContext&) -> CallbackResult {
+            Array<f32> bad;
+            bad.resize(16u, 0.0f);
+            return CallbackResult::Continue;
+        });
+        CHECK(s_res.is_ok());
+        AudioStream stream = move(s_res.value());
+        CHECK(stream.start().is_ok());
+        CHECK(stream.dummy_process_block().is_ok());
+        CHECK(stream.metrics().rt_alloc_violations == 1ULL);
+        CHECK(cap.count == 1u && cap.last_kind == MemoryViolationKind::NoAllocViolation);
+
+        // 3. Opt-out via detect_rt_allocations = false records 0 violations
+        cap.count = 0;
+        cfg.detect_rt_allocations = false;
+        auto opt_res = ctx.open_stream(cfg, [](ProcessContext&) -> CallbackResult {
+            Array<f32> allowed_in_test;
+            allowed_in_test.resize(16u, 0.0f);
+            return CallbackResult::Continue;
+        });
+        CHECK(opt_res.is_ok());
+        AudioStream opt_stream = move(opt_res.value());
+        CHECK(opt_stream.start().is_ok());
+        CHECK(opt_stream.dummy_process_block().is_ok());
+        CHECK(opt_stream.metrics().rt_alloc_violations == 0ULL);
+        CHECK(cap.count == 0u);
+
+        set_memory_violation_handler(nullptr, nullptr);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -684,6 +764,7 @@ int main() {
     test_dummy_realtime_thread_and_stop();
     test_stream_outlives_context();
     test_live_native_backends();
+    test_rt_no_alloc_and_prewarmed_scratch();
 
     if (g_tests_failed == 0) {
         keel::println("ALL {} CHECKS PASSED!", g_tests_run);

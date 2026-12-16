@@ -236,6 +236,9 @@ struct StreamConfig {
     // Sets CPU FTZ/DAZ denormal flushing on the audio thread during callback execution.
     bool flush_denormals = true;
 
+    // Wraps real-time audio callback execution in `keel::NoAllocScope` to catch accidental heap allocations.
+    bool detect_rt_allocations = true;
+
     // Dummy backend: when true, a background timer thread drives blocks automatically on start();
     // when false, blocks are driven deterministically via AudioStream::dummy_process_block().
     bool dummy_realtime_thread = false;
@@ -353,6 +356,7 @@ struct StreamMetrics {
     u64 input_overflows = 0;
     u64 output_underflows = 0;
     u64 clock_drifts = 0;
+    u64 rt_alloc_violations = 0;
     f64 cpu_load = 0.0;
     f64 peak_cpu_load = 0.0;
     f64 stream_time_sec = 0.0;
