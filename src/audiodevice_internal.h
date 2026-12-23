@@ -386,5 +386,8 @@ struct BackendOps {
 #if defined(KEEL_AUDIODEVICE_HAS_WEBAUDIO)
 [[nodiscard]] const BackendOps* get_webaudio_backend() noexcept;
 #endif
+#if defined(KEEL_AUDIODEVICE_HAS_USBAUDIO)
+[[nodiscard]] const BackendOps* get_usbaudio_backend() noexcept;
+#endif
 
 } // namespace keel::audiodevice::detail

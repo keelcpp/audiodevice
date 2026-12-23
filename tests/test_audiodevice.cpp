@@ -27,6 +27,7 @@ static u32 g_tests_failed = 0;
 static void test_sample_conversions() {
     CHECK(sample_format_bytes(SampleFormat::U8) == 1u);
     CHECK(sample_format_name(SampleFormat::U8) == "u8");
+    CHECK(backend_name(Backend::UsbAudio) == "usbaudio");
 
     constexpr u32 kCh = 4;
     constexpr u32 kFrames = 17;

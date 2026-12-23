@@ -26,6 +26,7 @@ enum class Backend : u8 {
     Alsa,
     Jack,
     WebAudio,
+    UsbAudio,
     Dummy,
 };
 
@@ -154,6 +155,8 @@ enum class DeviceEvent : u8 {
         return "jack";
     case Backend::WebAudio:
         return "webaudio";
+    case Backend::UsbAudio:
+        return "usbaudio";
     case Backend::Dummy:
         return "dummy";
     }

@@ -3,7 +3,9 @@
 #include "keel/memory_diag.h"
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if !defined(KEEL_FREESTANDING)
 #include <immintrin.h>
+#endif
 #define KEEL_AUDIODEVICE_X86 1
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #define KEEL_AUDIODEVICE_ARM64 1
@@ -16,11 +18,20 @@ namespace detail {
 DenormalState enter_denormal_flush() noexcept {
     DenormalState st{};
 #if defined(KEEL_AUDIODEVICE_X86)
+#if defined(KEEL_FREESTANDING) && (defined(__clang__) || defined(__GNUC__))
+    u32 csr = 0u;
+    __asm__ __volatile__("stmxcsr %0" : "=m"(csr));
+    st.saved = as<u64>(csr);
+    st.active = true;
+    const u32 next = csr | 0x8040u;
+    __asm__ __volatile__("ldmxcsr %0" : : "m"(next));
+#elif !defined(KEEL_FREESTANDING)
     const u32 csr = as<u32>(_mm_getcsr());
     st.saved = as<u64>(csr);
     st.active = true;
     // Set FTZ (bit 15 = 0x8000) and DAZ (bit 6 = 0x0040)
     _mm_setcsr(csr | 0x8040u);
+#endif
 #elif defined(KEEL_AUDIODEVICE_ARM64) && (defined(__clang__) || defined(__GNUC__))
     u64 fpcr = 0;
     __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
@@ -35,7 +46,12 @@ DenormalState enter_denormal_flush() noexcept {
 void leave_denormal_flush(DenormalState state) noexcept {
     if (!state.active) return;
 #if defined(KEEL_AUDIODEVICE_X86)
+#if defined(KEEL_FREESTANDING) && (defined(__clang__) || defined(__GNUC__))
+    const u32 saved = as<u32>(state.saved);
+    __asm__ __volatile__("ldmxcsr %0" : : "m"(saved));
+#elif !defined(KEEL_FREESTANDING)
     _mm_setcsr(as<u32>(state.saved));
+#endif
 #elif defined(KEEL_AUDIODEVICE_ARM64) && (defined(__clang__) || defined(__GNUC__))
     __asm__ __volatile__("msr fpcr, %0" : : "r"(state.saved));
 #endif
@@ -1476,6 +1492,12 @@ static const detail::BackendOps* resolve_backend_ops(Backend backend) noexcept {
 #else
         return nullptr;
 #endif
+    case Backend::UsbAudio:
+#if defined(KEEL_AUDIODEVICE_HAS_USBAUDIO)
+        return detail::get_usbaudio_backend();
+#else
+        return nullptr;
+#endif
     case Backend::Dummy:
         return detail::get_dummy_backend();
     case Backend::Auto:
@@ -1500,6 +1522,9 @@ Array<Backend> AudioContext::available_backends(Allocator* alloc) {
 #endif
 #if defined(KEEL_AUDIODEVICE_HAS_WEBAUDIO)
     list.push_back(Backend::WebAudio);
+#endif
+#if defined(KEEL_AUDIODEVICE_HAS_USBAUDIO)
+    list.push_back(Backend::UsbAudio);
 #endif
     list.push_back(Backend::Dummy);
     return list;
