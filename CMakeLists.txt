@@ -5,9 +5,10 @@ option(KEEL_AUDIODEVICE_NO_EXCEPTIONS_RTTI "Compile keel_audiodevice without C++
 option(KEEL_AUDIODEVICE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in keel_audiodevice" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_AUDIODEVICE_BUILD_TESTS "Build keel_audiodevice unit tests and header checks" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_AUDIODEVICE_ENABLE_ASIO "Enable optional Steinberg ASIO backend on Windows (requires external ASIO SDK)" OFF)
+option(KEEL_AUDIODEVICE_ENABLE_WEBAUDIO "Enable Emscripten WebAudio AudioWorklet backend (requires -pthread / COOP+COEP)" ON)
 set(KEEL_AUDIODEVICE_ASIO_SDK_DIR "" CACHE PATH "Path to external Steinberg ASIO SDK root directory")
 
-if(EMSCRIPTEN)
+if(EMSCRIPTEN AND KEEL_AUDIODEVICE_ENABLE_WEBAUDIO)
     # Emscripten Wasm AudioWorklet requires shared memory (`atomics` + `bulk-memory`) across all translation units.
     add_compile_options(-pthread)
 endif()
@@ -64,7 +65,7 @@ if(WIN32)
         list(APPEND KEEL_AUDIODEVICE_PRIVATE_INCLUDES "${_ASIO_DIR}/common")
         message(STATUS "keel_audiodevice: ASIO backend enabled using SDK at ${_ASIO_DIR}")
     endif()
-elseif(EMSCRIPTEN)
+elseif(EMSCRIPTEN AND KEEL_AUDIODEVICE_ENABLE_WEBAUDIO)
     list(APPEND KEEL_AUDIODEVICE_SOURCES src/backend_webaudio.cpp)
     list(APPEND KEEL_AUDIODEVICE_DEFINES KEEL_AUDIODEVICE_HAS_WEBAUDIO=1)
 elseif(UNIX AND NOT APPLE)
@@ -102,7 +103,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(keel_audiodevice PRIVATE ole32 uuid advapi32)
-elseif(EMSCRIPTEN)
+elseif(EMSCRIPTEN AND KEEL_AUDIODEVICE_ENABLE_WEBAUDIO)
     target_compile_options(keel_audiodevice PUBLIC -pthread)
     target_link_options(keel_audiodevice PUBLIC
         -pthread
