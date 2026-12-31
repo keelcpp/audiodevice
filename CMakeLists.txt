@@ -6,6 +6,7 @@ option(KEEL_AUDIODEVICE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in
 option(KEEL_AUDIODEVICE_BUILD_TESTS "Build keel_audiodevice unit tests and header checks" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_AUDIODEVICE_ENABLE_ASIO "Enable optional Steinberg ASIO backend on Windows (requires external ASIO SDK)" OFF)
 option(KEEL_AUDIODEVICE_ENABLE_WEBAUDIO "Enable Emscripten WebAudio AudioWorklet backend (requires -pthread / COOP+COEP)" ON)
+option(KEEL_AUDIODEVICE_ENABLE_USBAUDIO "Enable freestanding USB Audio PAL backend (get_usbaudio_backend)" OFF)
 set(KEEL_AUDIODEVICE_ASIO_SDK_DIR "" CACHE PATH "Path to external Steinberg ASIO SDK root directory")
 
 if(EMSCRIPTEN AND KEEL_AUDIODEVICE_ENABLE_WEBAUDIO)
@@ -42,7 +43,9 @@ set(KEEL_AUDIODEVICE_SOURCES
 set(KEEL_AUDIODEVICE_DEFINES "")
 set(KEEL_AUDIODEVICE_PRIVATE_INCLUDES "")
 
-if(WIN32)
+if(KEEL_FREESTANDING OR CMAKE_SYSTEM_NAME STREQUAL "Generic" OR KEEL_AUDIODEVICE_ENABLE_USBAUDIO)
+    list(APPEND KEEL_AUDIODEVICE_DEFINES KEEL_AUDIODEVICE_HAS_USBAUDIO=1)
+elseif(WIN32)
     list(APPEND KEEL_AUDIODEVICE_SOURCES src/backend_wasapi.cpp)
     list(APPEND KEEL_AUDIODEVICE_DEFINES KEEL_AUDIODEVICE_HAS_WASAPI=1)
 
@@ -101,7 +104,9 @@ if(KEEL_AUDIODEVICE_PRIVATE_INCLUDES)
     target_include_directories(keel_audiodevice SYSTEM PRIVATE ${KEEL_AUDIODEVICE_PRIVATE_INCLUDES})
 endif()
 
-if(WIN32)
+if(KEEL_FREESTANDING OR CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    # Freestanding kernel PAL provides sync/threads and get_usbaudio_backend().
+elseif(WIN32)
     target_link_libraries(keel_audiodevice PRIVATE ole32 uuid advapi32)
 elseif(EMSCRIPTEN AND KEEL_AUDIODEVICE_ENABLE_WEBAUDIO)
     target_compile_options(keel_audiodevice PUBLIC -pthread)
