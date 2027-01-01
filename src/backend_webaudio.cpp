@@ -111,7 +111,7 @@ struct WebAudioStream {
     Allocator* alloc = nullptr;
     StreamRuntime* rt = nullptr;
     EMSCRIPTEN_WEBAUDIO_T audio_ctx = 0;
-    EMSCRIPTEN_AUDIO_WORKLET_NODE_T node = 0;
+    EMSCRIPTEN_WEBAUDIO_T node = 0;
     FixedString<48> processor_name;
     u8* worklet_stack = nullptr;
     usize worklet_stack_bytes = 0;
